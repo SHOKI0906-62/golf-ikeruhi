@@ -1,6 +1,6 @@
 import * as fb from './vendor/firebase.js';
 import config from './config.js';
-import { jstDate, addDays, addMonths, weekday, shortDate, longDate, total, groupText, scoreText, newKey, readLink, detect } from './logic.js';
+import { jstDate, addDays, addMonths, weekday, shortDate, longDate, total, groupText, scoreText, NEED, roundStats, avgRanking, gainRanking, newKey, readLink, detect } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app'), sheet = $('sheet'), sheetBody = $('sheetBody');
@@ -344,7 +344,8 @@ function fillDay() {
 function openMenu() {
   openDate = null; onMembers = null;
   openSheet('メニュー',
-    h('button', { class: 'primary', onclick: openProfile }, '自分のプロフィール（名前・スコア）'),
+    h('button', { class: 'primary', onclick: openScores }, 'スコア・ランキング'),
+    h('button', { onclick: openProfile }, '自分のプロフィール'),
     !env.standalone && h('button', { onclick: () => openHome(false) }, 'ホーム画面に追加する'),
     admin ? h('button', { onclick: openAdmin }, '管理画面') : h('button', { onclick: openAdminLogin }, '管理者ログイン'));
 }
@@ -352,27 +353,89 @@ function openProfile() {
   const me = members.get(myId);
   const field = (label, props) => { const input = h('input', props); return [h('label', { class: 'field' }, h('span', { class: 'label' }, label), input), input]; };
   const [nameF, name] = field('名前', { type: 'text', maxlength: 20, value: me.name, required: true });
-  const [avgF, avg] = field('平均スコア', { type: 'text', maxlength: 12, value: me.avg, placeholder: '例：92、90台前半' });
-  const [lastF, last] = field('前回スコア', { type: 'text', inputmode: 'numeric', maxlength: 3, value: me.last, placeholder: '例：92' });
-  const [dateF, date] = field('ラウンドした日', { type: 'date', max: jstDate(), value: me.lastDate });
+  const [avgF, avg] = field('だいたいの平均スコア（自由に書けます）', { type: 'text', maxlength: 12, value: me.avg, placeholder: '例：92、90台前半' });
   const btn = h('button', { class: 'primary go' }, '保存');
   openSheet('自分のプロフィール', h('form', { class: 'box stack', novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
-    const half = (v) => v.trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-    const n = name.value.trim(), a = avg.value.trim(), l = half(last.value), d = date.value;
+    const n = name.value.trim(), a = avg.value.trim();
     if (!n) return toast('名前を入れてください');
-    if (l && !(/^\d+$/.test(l) && +l >= 18 && +l <= 250)) return toast('前回スコアは、18〜250の数字で入れてください');
-    if (!l !== !d) return toast('前回スコアと日付は、両方入れるか、両方空欄にしてください');
-    if (d > jstDate()) return toast('ラウンドした日は、今日までの日付を入れてください');
-    const none = fb.deleteField();
     btn.disabled = true;
     try {
-      await fb.updateDoc(ref('members', myId), { name: n, avg: a || none, last: l ? +l : none, lastDate: d || none });
+      await fb.updateDoc(ref('members', myId), { name: n, avg: a || fb.deleteField() });
       toast('保存しました');
     } catch (err) { console.error(err); toast('保存できませんでした。もう一度押してください'); }
     btn.disabled = false;
-  } }, nameF, avgF, lastF, dateF,
-    h('p', { class: 'quiet' }, 'スコアは空欄でもOKです。見られるのは仲間だけで、日付をタップした画面の名前の横に出ます。'), btn));
+  } }, nameF, avgF,
+    h('p', { class: 'quiet' }, '平均は空欄でもOKです。日付をタップした画面の、名前の横に出ます。ランキングに出ている人は、自動で計算した平均に変わります。'), btn));
+}
+/* ---------- スコア・ランキング ---------- */
+// 過去のスコアは本人だけが読める。仲間に見えるのは、ランキングに出る人の集計（平均・伸び・前回）だけ
+async function changeScores(change) {
+  const old = (await fb.getDoc(ref('scores', myId))).data();
+  const next = { rounds: { ...old?.rounds }, share: old?.share ?? false };
+  change(next);
+  const s = next.share ? roundStats(next.rounds) : null, none = fb.deleteField();
+  const batch = fb.writeBatch(db);
+  batch.set(ref('scores', myId), next);
+  batch.update(ref('members', myId), s
+    ? { rank: { n: s.n, avg: s.avg, ...(s.gain !== undefined && { gain: s.gain }) }, last: s.last, lastDate: s.lastDate }
+    : { rank: none, last: none, lastDate: none });
+  await batch.commit();
+  return next;
+}
+async function openScores() {
+  openDate = null; onMembers = null;
+  const title = 'スコア・ランキング', id = myId;
+  openSheet(title, h('p', {}, '読み込み中…'));
+  let mineNow;
+  try { mineNow = (await fb.getDoc(ref('scores', id))).data() ?? { rounds: {}, share: false }; }
+  catch (e) { console.error(e); return sheet.open && openSheet(title, h('p', {}, 'つながりませんでした。電波のよいところで、もう一度開いてください。')); }
+  if (!sheet.open || myId !== id) return;
+  const ranking = h('div', { class: 'stack' }), own = h('div', { class: 'stack' });
+  let busy = false;
+  const change = async (fn, msg) => {
+    if (busy) return false;
+    busy = true;
+    try { mineNow = await changeScores(fn); drawOwn(); toast(msg); return true; }
+    catch (e) { console.error(e); toast('保存できませんでした。もう一度押してください'); return false; }
+    finally { busy = false; }
+  };
+  const table = (name, note, list, value, empty) => h('section', { class: 'box rank' }, h('h3', {}, name), h('p', { class: 'quiet' }, note),
+    list.length ? h('ol', {}, list.map((x) => h('li', { class: x.id === id && 'me' }, h('span', { class: 'place' + (x.place <= 3 ? ' top3' : '') }, String(x.place)), h('b', {}, x.name), h('span', { class: 'val' }, value(x)))))
+      : h('p', { class: 'empty' }, empty));
+  const drawRanking = () => {
+    const soon = [...members.values()].filter((m) => m.rank && m.rank.n < NEED);
+    ranking.replaceChildren(
+      table('伸びた人', '最新のスコアが、その前の自分の平均より何打よかったか（直近90日）', gainRanking(members, jstDate()), (x) => `${x.gain}打アップ`, 'まだいません。自分の平均より良いスコアが出ると載ります。'),
+      table('アベレージ', '直近5回の平均', avgRanking(members), (x) => String(x.avg), `まだいません。${NEED}回入れた人から載ります。`),
+      ...(soon.length ? [h('p', { class: 'quiet' }, 'もうすぐ登場：' + soon.map((m) => `${m.name}（あと${NEED - m.rank.n}回）`).join('、'))] : []));
+  };
+  const drawOwn = () => {
+    const s = roundStats(mineNow.rounds), dates = Object.keys(mineNow.rounds).sort().reverse(), share = mineNow.share;
+    own.replaceChildren(
+      h('div', { class: 'box stack' },
+        h('b', {}, share ? '✓ ランキングに出ています' : 'ランキングには出ていません'),
+        h('p', { class: 'quiet' }, share ? '平均・伸び・前回のスコアが仲間に見えます。' : '今は、入れたスコアは自分にしか見えません。出ると、平均・伸び・前回のスコアが仲間に見えます。'),
+        h('button', { class: share ? '' : 'primary', onclick: () => change((x) => { x.share = !share; }, share ? 'ランキングから外れました' : 'ランキングに出ました') }, share ? 'ランキングに出るのをやめる' : 'ランキングに出る')),
+      h('div', { class: 'box' }, h('b', {}, '自分の記録'), h('p', { class: 'quiet' }, s ? `全部で${s.n}回・直近5回の平均 ${s.avg}（この一覧は自分だけに見えます）` : 'まだありません。'),
+        dates.map((d) => h('div', { class: 'member' }, h('span', {}, `${d.slice(0, 4)}/${shortDate(d)}　`, h('b', {}, String(mineNow.rounds[d]))),
+          h('button', { class: 'danger', 'aria-label': `${shortDate(d)}のスコアを消す`, onclick: () => confirm(`${shortDate(d)} のスコア ${mineNow.rounds[d]} を消しますか？`) && change((x) => { delete x.rounds[d]; }, '消しました') }, '消す')))));
+  };
+  const score = h('input', { type: 'text', inputmode: 'numeric', maxlength: 3, placeholder: '例：92' });
+  const date = h('input', { type: 'date', max: jstDate(), value: jstDate() });
+  openSheet(title,
+    h('form', { class: 'box stack', novalidate: true, onsubmit: async (e) => {
+      e.preventDefault();
+      const v = score.value.trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)), d = date.value;
+      if (!/^\d+$/.test(v) || +v < 50 || +v > 200) return toast('18ホールのスコアを、50〜200の数字で入れてください');
+      if (!/^20\d\d-\d\d-\d\d$/.test(d) || d > jstDate()) return toast('ラウンドした日は、今日までの日付を入れてください');
+      if (mineNow.rounds[d] && !confirm(`${shortDate(d)} は ${mineNow.rounds[d]} が入っています。${+v} に変えますか？`)) return;
+      if (await change((x) => { x.rounds[d] = +v; }, 'スコアを入れました')) score.value = '';
+    } }, h('b', {}, 'ラウンドのスコアを入れる'),
+      h('div', { class: 'two' }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'スコア（18ホール）'), score), h('label', { class: 'field' }, h('span', { class: 'label' }, 'ラウンドした日'), date)),
+      h('button', { class: 'primary go' }, 'スコアを入れる')),
+    ranking, own);
+  drawRanking(); drawOwn(); onMembers = drawRanking;
 }
 async function openHome(first) {
   openDate = null; onMembers = null;
@@ -436,7 +499,7 @@ async function openAdmin() {
           h('div', { class: 'member' },
             h('div', {}, h('b', {}, m.name), h('div', { class: 'quiet' }, `${shortDate(jstDate(m.joinedAt.toMillis()))} 参加`, names.filter((x) => x === m.name).length > 1 && '・同じ名前が2つあります。古い方を外してください')),
             id === myId ? h('span', { class: 'quiet' }, '自分') : h('button', { class: 'danger', onclick: async (e) => {
-              if (!confirm(`${m.name}さん（${shortDate(jstDate(m.joinedAt.toMillis()))} 参加）を外しますか？\n今日からあとの「行けます」と同伴者も消えます。`)) return;
+              if (!confirm(`${m.name}さん（${shortDate(jstDate(m.joinedAt.toMillis()))} 参加）を外しますか？\n今日からあとの予定と同伴者、スコアの記録も消えます。`)) return;
               e.target.disabled = true;
               try { await removeMember(id); draw(m.name); } catch (err) { console.error(err); e.target.disabled = false; toast('外せませんでした。もう一度押してください'); }
             } }, '外す')))));
@@ -450,6 +513,7 @@ async function removeMember(id) {
   // メンバーと予定をまとめて消す（全部消えるか、全部残るか）
   const batch = fb.writeBatch(db);
   (await future()).forEach((d) => batch.delete(d.ref));
+  batch.delete(ref('scores', id));
   batch.delete(ref('members', id));
   await batch.commit();
   // 消す直前に書き込まれた分が残っていれば消す

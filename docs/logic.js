@@ -19,9 +19,28 @@ export function groupText(n) {
 }
 // 例：（平均90台前半・前回92 1/10）。空欄の項目は出さない
 export function scoreText(m) {
-  const parts = [m?.avg && `平均${m.avg}`, m?.last && `前回${m.last} ${shortDate(m.lastDate)}`].filter(Boolean);
+  const parts = [m?.rank ? `平均${m.rank.avg}` : m?.avg && `平均${m.avg}`, m?.last && `前回${m.last} ${shortDate(m.lastDate)}`].filter(Boolean);
   return parts.length ? `（${parts.join('・')}）` : '';
 }
+
+// スコアの集計。rounds は { 日付: スコア }
+const mean = (a) => Math.round(a.reduce((s, x) => s + x, 0) / a.length * 10) / 10;
+export const NEED = 3; // ランキングに載るのに必要な回数
+export function roundStats(rounds) {
+  const dates = Object.keys(rounds).sort(), all = dates.map((d) => rounds[d]), n = all.length;
+  if (!n) return null;
+  const last = all[n - 1], s = { n, avg: mean(all.slice(-5)), last, lastDate: dates[n - 1] };
+  // 伸び：最新のスコアが、その前（最大5回）の平均より何打よかったか
+  if (n >= NEED) s.gain = Math.round((mean(all.slice(-6, -1)) - last) * 10) / 10;
+  return s;
+}
+// 同じ値は同じ順位
+const place = (list, key) => list.map((x) => ({ ...x, place: 1 + list.filter((y) => key(y) < key(x)).length }));
+const ranked = (members) => [...members].filter(([, m]) => m.rank?.n >= NEED).map(([id, m]) => ({ id, name: m.name, lastDate: m.lastDate, ...m.rank }));
+const byName = (a, b) => a.name.localeCompare(b.name, 'ja');
+export const avgRanking = (members) => place(ranked(members).sort((a, b) => a.avg - b.avg || byName(a, b)), (x) => x.avg);
+// 伸びた人だけを載せる。古い記録で居座らないよう、直近90日だけ
+export const gainRanking = (members, today) => place(ranked(members).filter((m) => m.gain > 0 && m.lastDate >= addDays(today, -90)).sort((a, b) => b.gain - a.gain || byName(a, b)), (x) => -x.gain);
 
 export function newKey() {
   const b = crypto.getRandomValues(new Uint8Array(18));

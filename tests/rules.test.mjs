@@ -20,6 +20,7 @@ beforeEach(async () => {
     for (const id of ['a', 'b']) {
       await setDoc(doc(db, 'devices', id), { memberId: id, code: CODE });
       await setDoc(doc(db, 'members', id), { name: id, joinedAt: Timestamp.now(), avg: '92' });
+      await setDoc(doc(db, 'scores', id), { rounds: { '2026-01-10': 92 }, share: false });
       await setDoc(doc(db, 'entries', `${D}_${id}`), { ...entry(id), updatedAt: Timestamp.now() });
     }
     await setDoc(doc(db, 'handoffs', KEY), { memberId: 'a', createdAt: Timestamp.now() });
@@ -32,6 +33,8 @@ const wall = async (db) => {
   await no(getDocs(query(collection(db, 'entries'), where('date', '==', D))));
   await no(getDoc(doc(db, 'config/invite'))); await no(getDocs(collection(db, 'devices'))); await no(getDoc(doc(db, 'devices/a')));
   await no(getDocs(collection(db, 'handoffs')));
+  await no(getDocs(collection(db, 'scores'))); await no(getDoc(doc(db, 'scores/a'))); await no(setDoc(doc(db, 'scores/a'), { rounds: {}, share: true })); await no(setDoc(doc(db, 'scores/x'), { rounds: {}, share: true })); await no(deleteDoc(doc(db, 'scores/a')));
+  await no(updateDoc(doc(db, 'members/a'), { rank: { n: 3, avg: 80 } }));
   await no(put(db, 'x')); await no(put(db, 'a')); await no(deleteDoc(doc(db, `entries/${D}_a`)));
   await no(updateDoc(doc(db, 'members/a'), { avg: '80' })); await no(deleteDoc(doc(db, 'members/a')));
   await no(setDoc(doc(db, 'config/invite'), { code: 'z'.repeat(24) })); await no(setDoc(doc(db, 'other/x'), { a: 1 }));
@@ -85,10 +88,25 @@ test('スコア：おかしな値はだめ（文字・範囲外・日付なし�
   const day = { lastDate: '2026-01-10' };
   for (const x of [{ last: '92', ...day }, { last: 5, ...day }, { last: 251, ...day }, { last: 92.5, ...day }, { last: 92 }, day, { last: 92, lastDate: '1/10' }, { avg: '' }, { avg: 'あ'.repeat(13) }, { avg: 92 }, { rank: 1 }, { joinedAt: serverTimestamp() }]) await no(updateDoc(doc(a, 'members/a'), x));
 });
+test('過去のスコア：見る・変えるは本人だけ。仲間も管理者も見られない', async () => {
+  const s = { rounds: { '2026-01-10': 92, '2026-02-10': 90 }, share: true };
+  await ok(getDoc(doc(a, 'scores/a'))); await ok(setDoc(doc(a, 'scores/a'), s));
+  for (const db of [b, boss]) { await no(getDoc(doc(db, 'scores/a'))); await no(getDocs(collection(db, 'scores'))); await no(setDoc(doc(db, 'scores/a'), s)); }
+  await no(getDocs(collection(a, 'scores'))); await no(deleteDoc(doc(b, 'scores/a'))); await ok(deleteDoc(doc(boss, 'scores/a')));
+  const many = Object.fromEntries(Array.from({ length: 401 }, (_, i) => ['k' + i, 90]));
+  for (const x of [{ rounds: 1, share: true }, { rounds: {}, share: 'x' }, { rounds: {} }, { ...s, extra: 1 }, { rounds: many, share: true }]) await no(setDoc(doc(a, 'scores/a'), x));
+});
+test('ランキングの集計：本人だけが出せる・やめられる。おかしな値はだめ', async () => {
+  const r = { n: 3, avg: 91.5, gain: -2.5 }; await ok(updateDoc(doc(a, 'members/a'), { rank: r, last: 92, lastDate: '2026-01-10' })); await ok(updateDoc(doc(a, 'members/a'), { rank: { n: 1, avg: 92 } }));
+  for (const db of [b, boss]) { await no(updateDoc(doc(db, 'members/a'), { rank: r })); await no(updateDoc(doc(db, 'members/a'), { rank: deleteField() })); }
+  for (const x of [1, { n: 3 }, { avg: 90 }, { n: 0, avg: 90 }, { n: 1.5, avg: 90 }, { n: 3, avg: '90' }, { n: 3, avg: 5 }, { ...r, gain: 'x' }, { ...r, gain: 999 }, { ...r, extra: 1 }]) await no(updateDoc(doc(a, 'members/a'), { rank: x }));
+  await ok(updateDoc(doc(a, 'members/a'), { rank: deleteField() }));
+});
 test('メンバー削除：仲間はできない、管理者はできる', async () => {
   await no(deleteDoc(doc(a, 'members/b'))); await no(deleteDoc(doc(a, 'members/a')));
   await ok(getDocs(query(collection(boss, 'entries'), where('memberId', '==', 'b'))));
-  const w = writeBatch(boss); w.delete(doc(boss, `entries/${D}_b`)); w.delete(doc(boss, 'members/b')); await ok(w.commit());
+  const w = writeBatch(boss); w.delete(doc(boss, `entries/${D}_b`)); w.delete(doc(boss, 'scores/b')); w.delete(doc(boss, 'members/b')); await ok(w.commit());
+  await no(getDoc(doc(b, 'scores/b')));
 });
 test('管理者でも、他人の予定の書きかえはできない', async () => { await no(updateDoc(doc(boss, `entries/${D}_a`), { guests: 3 })); });
 test('外された人：見られない・書けない。古い招待コードでは戻れない', async () => {

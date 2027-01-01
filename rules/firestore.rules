@@ -59,6 +59,14 @@ service cloud.firestore {
               && d.lastDate is string
               && d.lastDate.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')));
       }
+      // ランキング用の集計。「ランキングに出る」をオンにした人だけが持つ
+      function validRank(d) {
+        return !('rank' in d) || (d.rank is map
+          && d.rank.keys().hasOnly(['n', 'avg', 'gain']) && d.rank.keys().hasAll(['n', 'avg'])
+          && d.rank.n is int && d.rank.n >= 1 && d.rank.n <= 400
+          && d.rank.avg is number && d.rank.avg >= 18 && d.rank.avg <= 250
+          && (!('gain' in d.rank) || (d.rank.gain is number && d.rank.gain >= -232 && d.rank.gain <= 232)));
+      }
       allow read: if isAdmin() || isMember();
       allow create: if request.auth != null && request.auth.uid == id
         && request.resource.data.keys().hasOnly(['name', 'joinedAt'])
@@ -68,9 +76,21 @@ service cloud.firestore {
         // 外された人が古いコードで戻れないよう、今のコードをここでも確かめる
         && (isAdmin() || getAfter(path(['devices', id])).data.code == inviteCode());
       allow update: if isMember() && myId() == id
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'avg', 'last', 'lastDate'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'avg', 'last', 'lastDate', 'rank'])
         && validName(request.resource.data.name)
-        && validScore(request.resource.data);
+        && validScore(request.resource.data)
+        && validRank(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 過去のスコア：見られるのも変えられるのも本人だけ（管理者はメンバー削除のときに消すだけ）
+    match /scores/{id} {
+      allow get: if isMember() && myId() == id;
+      allow create, update: if isMember() && myId() == id
+        && request.resource.data.keys().hasOnly(['rounds', 'share'])
+        && request.resource.data.keys().hasAll(['rounds', 'share'])
+        && request.resource.data.rounds is map && request.resource.data.rounds.size() <= 400
+        && request.resource.data.share is bool;
       allow delete: if isAdmin();
     }
 

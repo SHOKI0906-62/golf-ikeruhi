@@ -82,3 +82,14 @@ dialog::backdrop{background:#0c1f16a6}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
 .people .score{font-size:13px;color:var(--sub);margin-left:4px}
 .field input[type=date]{-webkit-appearance:none;appearance:none;display:block;text-align:left}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.rank h3{font-size:18px}
+.rank ol{list-style:none;margin:8px 0 0;padding:0}
+.rank li{display:flex;align-items:center;gap:10px;padding:8px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.rank li:first-child{border-top:0}
+.rank li b{flex:1;min-width:0;font-size:17px}
+.rank .me{background:var(--soft);border-radius:10px}
+.rank .place{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;border:1px solid var(--line);background:#fff}
+.rank .top3{background:var(--deep);border-color:var(--deep);color:#fff}
+.rank .val{flex:none;font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}
+.rank .empty{padding-top:8px}

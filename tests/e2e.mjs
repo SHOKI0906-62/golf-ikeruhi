@@ -62,13 +62,21 @@ try {
   await card(boss, T1).getByRole('button', { name: '行けますに変える' }).click(); await num(f, T1, 3); await card(f, T1).getByText('仕事しだい').waitFor(); eq.equal(await card(f, T1).getByText('△').count(), 0);
   await card(boss, T1).getByRole('button', { name: 'いけるかもに変える' }).click(); await num(f, T1, 1); await card(boss, T1).getByRole('button', { name: /取り消し/ }).click(); await card(f, T1).getByRole('button', { name: /取り消し/ }).click(); await num(boss, T1, 0); did('いけるかも：人数に入らない・下に出る・1回で切りかえ・取り消し');
 
-  // スコア
-  await btn(boss, 'メニュー').click(); await btn(boss, '自分のプロフィール（名前・スコア）').click(); await boss.getByLabel('平均スコア').fill('90台前半'); await boss.getByLabel('前回スコア').fill('９２');
-  await btn(boss, '保存').last().click(); await see(boss, '両方入れるか'); await boss.getByLabel('ラウンドした日').fill('2026-01-10'); await btn(boss, '保存').last().click(); await see(boss, '保存しました'); await boss.screenshot({ path: shots + 'profile.png' }); await btn(boss, '閉じる').click();
-  await f.locator(`[data-cal="${T0}"]`).click(); await f.locator('dialog').getByText('（平均90台前半・前回92 1/10）').waitFor(); eq.equal(await f.locator('#app .score').count(), 0);
-  eq.equal((await f.locator('dialog li', { hasText: 'テスト花子' }).locator('.score').innerText()), ''); await f.screenshot({ path: shots + 'day.png' }); await btn(f, '閉じる').click(); did('スコアは日付の先だけに出る。空欄の人は出ない');
-  await btn(boss, 'メニュー').click(); await btn(boss, '自分のプロフィール（名前・スコア）').click(); for (const x of ['平均スコア', '前回スコア', 'ラウンドした日']) await boss.getByLabel(x).fill(''); await btn(boss, '保存').last().click();
-  await f.locator(`[data-cal="${T0}"]`).click(); await f.waitForFunction(() => !document.querySelector('dialog').innerText.includes('平均')); await btn(f, '閉じる').click(); await btn(boss, '閉じる').click(); did('スコアを空欄に戻すと消える');
+  // スコア・ランキング
+  const prof = async (v) => { await btn(boss, 'メニュー').click(); await btn(boss, '自分のプロフィール').click(); await boss.getByLabel('だいたいの平均スコア').fill(v); await btn(boss, '保存').last().click(); await see(boss, '保存しました'); await btn(boss, '閉じる').click(); };
+  const dayText = (p, t) => p.locator('dialog').getByText(t, { exact: true }).waitFor(), openT0 = (p) => p.locator(`[data-cal="${T0}"]`).click();
+  await prof('90台前半'); await openT0(f); await dayText(f, '（平均90台前半）'); eq.equal(await f.locator('#app .score').count(), 0); eq.equal(await f.locator('dialog li', { hasText: 'テスト花子' }).locator('.score').innerText(), ''); await btn(f, '閉じる').click(); did('自由に書く平均は、日付の先だけに出る');
+  const scores = async (p) => { await btn(p, 'メニュー').click(); await btn(p, 'スコア・ランキング').click(); await p.getByText('自分の記録').waitFor(); };
+  const add = async (p, v, n, count) => { await p.getByLabel('スコア（18ホール）').fill(v); await p.getByLabel('ラウンドした日').fill(jst(n)); await btn(p, 'スコアを入れる').click(); if (count) await p.getByText(`全部で${count}回`).waitFor(); };
+  await scores(boss); await scores(f); await add(boss, '45', -9); await see(boss, '50〜200の数字'); await add(boss, '９０', 2); await see(boss, '今日までの日付');
+  await add(boss, '９０', -9, 1); await add(boss, '92', -8, 2); await add(boss, '94', -7, 3); await boss.waitForTimeout(500);
+  eq.ok(!/テスト太郎/.test(await f.locator('dialog').innerText())); await btn(f, '閉じる').click(); await openT0(f); await dayText(f, '（平均90台前半）'); await btn(f, '閉じる').click(); did('スコアを入れただけでは、仲間には見えない');
+  await scores(f); await btn(boss, 'ランキングに出る').click(); const rank = (p, t) => p.locator('.rank', { has: p.getByRole('heading', { name: t }) }); await rank(f, 'アベレージ').locator('li', { hasText: 'テスト太郎' }).getByText('92', { exact: true }).waitFor(); eq.equal(await rank(f, '伸びた人').locator('li').count(), 0); did('「ランキングに出る」で平均が載る。伸びていない人は「伸びた人」に出ない');
+  await btn(f, 'ランキングに出る').click(); await add(f, '108', -6, 1); await f.getByText('もうすぐ登場：テスト花子（あと2回）').waitFor(); await add(f, '106', -5, 2); await add(f, '100', -4, 3); await rank(boss, '伸びた人').locator('li', { hasText: 'テスト花子' }).getByText('7打アップ').waitFor();
+  eq.deepEqual(await rank(boss, 'アベレージ').locator('li b').allInnerTexts(), ['テスト太郎', 'テスト花子']); await boss.waitForTimeout(3600); await boss.screenshot({ path: shots + 'rank1.png' });
+  await scores(home); await home.getByText('全部で3回').waitFor(); await home.waitForTimeout(300); await home.locator('dialog').evaluate((d) => d.scrollTo(0, 9999)); await home.screenshot({ path: shots + 'rank2.png' }); await btn(home, '閉じる').click(); did('伸びた人・順位・ホーム画面側にも同じ記録');
+  await add(boss, '88', -7, 3); await boss.getByText('平均 90（').waitFor(); await btn(boss, '閉じる').click(); await openT0(boss); await dayText(boss, `（平均90・前回88 ${+jst(-7).slice(5, 7)}/${+jst(-7).slice(8)}）`); await boss.screenshot({ path: shots + 'day.png' }); await btn(boss, '閉じる').click(); did('同じ日は上書き・名前の横も自動の平均になる');
+  await scores(boss); await boss.getByRole('button', { name: /のスコアを消す/ }).first().click(); await boss.getByText('全部で2回').waitFor(); await rank(f, 'アベレージ').locator('li', { hasText: 'テスト太郎' }).waitFor({ state: 'detached' }); await btn(boss, 'ランキングに出るのをやめる').click(); await boss.getByText('ランキングには出ていません').waitFor(); await f.waitForFunction(() => !document.querySelector('dialog').innerText.includes('テスト太郎')); await btn(boss, '閉じる').click(); await btn(f, '閉じる').click(); did('消す・やめるで、仲間の画面からも消える');
   // 日付の先からも書ける・予定を先の日にも
   const D5 = jst(1); await home.locator(`[data-cal="${D5}"]`).count() || await btn(home, '次の月').click(); await home.locator(`[data-cal="${D5}"]`).click(); await home.locator('dialog').getByRole('button', { name: '行けます' }).click(); await num(boss, T1, 1); await btn(home, '閉じる').click(); did('カレンダーの日付からも書ける');
   await boss.evaluate(() => scrollTo(0, 0)); await boss.waitForTimeout(300); await boss.screenshot({ path: shots + 'main.png', fullPage: true });

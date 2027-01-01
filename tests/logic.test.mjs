@@ -7,3 +7,15 @@ test('リンクと端末の判定', () => {
   const k = l.newKey(); eq.equal(k.length, 24); eq.equal(l.readLink('x https://e.com/?openExternalBrowser=1#i=' + k).invite, k); eq.equal(l.readLink('#h=' + k).handoff, k); eq.equal(l.readLink('abc').invite, null);
   const d = l.detect('Mozilla/5.0 (iPhone) Safari Line/14.0', false); eq.ok(d.line && d.ios && d.inApp); eq.ok(!l.detect('Mozilla/5.0 (Linux; Android 14) Chrome/120', false).inApp);
 });
+test('スコアの集計：直近5回の平均・伸び・3回未満', () => {
+  eq.equal(l.roundStats({}), null);
+  eq.deepEqual(l.roundStats({ '2026-02-01': 100, '2026-01-01': 110 }), { n: 2, avg: 105, last: 100, lastDate: '2026-02-01' });
+  eq.deepEqual(l.roundStats({ '2026-01-01': 106, '2026-01-02': 104, '2026-01-03': 100 }), { n: 3, avg: 103.3, last: 100, lastDate: '2026-01-03', gain: 5 });
+  const r = {}; [200, 90, 90, 90, 90, 90, 95].forEach((x, i) => { r['2026-03-0' + (i + 1)] = x; }); const s = l.roundStats(r); eq.equal(s.avg, 91); eq.equal(s.gain, -5);
+});
+test('ランキング：同じ値は同順位・3回未満と出ない人は載らない・伸びは良くなった人と直近90日だけ', () => {
+  const m = (name, n, avg, gain, lastDate = '2026-06-01') => [name, { name, lastDate, rank: { n, avg, gain } }];
+  const ms = new Map([m('a', 3, 90, 2), m('b', 5, 80, -1), m('c', 4, 90, 5), m('d', 2, 70), m('e', 9, 100, 9, '2026-01-01'), ['f', { name: 'f', avg: '60' }]]);
+  eq.deepEqual(l.avgRanking(ms).map((x) => x.place + x.name), ['1b', '2a', '2c', '4e']); eq.deepEqual(l.gainRanking(ms, '2026-06-10').map((x) => x.place + x.name), ['1c', '2a']);
+  eq.equal(l.scoreText({ avg: '90台', rank: { n: 3, avg: 91.5 }, last: 92, lastDate: '2026-01-10' }), '（平均91.5・前回92 1/10）');
+});

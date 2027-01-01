@@ -445,6 +445,7 @@ async function removeMember(id) {
 }
 
 /* ---------- はじまり ---------- */
+$('offline').textContent = '電波がありません。つながると更新されます';
 const net = () => { $('offline').hidden = navigator.onLine; };
 addEventListener('online', net); addEventListener('offline', net); net();
 const refreshDay = () => { if (shownDay !== jstDate()) render(); }; // 日付が変わったら「今日」を更新

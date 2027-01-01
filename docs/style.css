@@ -41,7 +41,13 @@ header button{background:transparent;color:#fff;border-color:#ffffff66;min-heigh
 .chips button{padding:0}
 .chips [aria-pressed=true]{background:var(--deep);color:#fff;border-color:var(--deep)}
 .memo{display:flex;gap:8px}.memo input{min-width:0}.memo button{flex:none}
-.line{background:#fff;color:#067a35;border:2px solid #06a548}
+.choose{display:grid;gap:8px}
+.may{border-style:dashed;border-color:#8fa396;color:var(--sub)}
+.may.on{border:2px dashed var(--green);color:var(--green)}
+.maybes{border:1px dashed #8fa396;border-radius:12px;padding:8px 12px 2px}
+.maybes .label{margin-bottom:0}
+.grid small{font-size:12px;line-height:1.2;color:var(--sub)}
+.grid .full small{color:#fff}
 .cal{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px 8px;margin-top:14px}
 .calhead{display:flex;align-items:center;justify-content:space-between;padding:0 4px 8px}
 .calhead h2{font-size:19px}

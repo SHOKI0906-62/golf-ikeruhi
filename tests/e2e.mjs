@@ -47,12 +47,20 @@ try {
   // 行けます・同伴・メモ・取り消し
   await card(boss, T0).getByRole('button', { name: '行けます' }).click(); await num(boss, T0, 1); await card(boss, T0).getByRole('button', { name: '＋1' }).click(); await num(f, T0, 2);
   await card(f, T0).getByText('テスト太郎 ＋1').waitFor(); await card(f, T0).getByText('あと2人で1組').waitFor();
-  const text = decodeURIComponent((await card(boss, T0).getByRole('link', { name: 'LINEで知らせる' }).getAttribute('href')).split('text=')[1]);
-  eq.equal(text, `${+T0.slice(5, 7)}/${+T0.slice(8)} 行けます（今2人、あと2人で1組）\n${B}?openExternalBrowser=1`); did('行けます・＋1・LINEの文（招待コードは入らない）');
+  eq.equal(await f.getByText('LINEで知らせる').count(), 0); did('行けます・＋1が、ほかの人の画面に出る');
   await card(home, T0).getByRole('button', { name: '行けます' }).click(); await num(boss, T0, 3); await card(home, T0).getByRole('button', { name: '＋2' }).click(); await num(boss, T0, 5); await see(boss, '1組＋1人、あと3人で2組目');
   await card(home, T0).getByLabel('一言メモ').fill('午後だけ'); await card(home, T0).getByRole('button', { name: '保存' }).click(); await card(boss, T0).getByText('午後だけ').waitFor();
   await card(f, T0).getByRole('button', { name: /取り消し/ }).waitFor(); did('5人目から2組目・メモ・Safariとホーム画面で同じ人（二重にならない）');
   await card(boss, T1).getByRole('button', { name: '行けます' }).click(); await num(boss, T1, 1); await card(boss, T1).getByRole('button', { name: /取り消し/ }).click(); await num(f, T1, 0); did('もう一度押すと取り消し');
+
+  // いけるかも
+  await card(boss, T1).getByRole('button', { name: 'いけるかも' }).click(); await card(f, T1).getByText('△ いけるかも 1人').waitFor(); await num(f, T1, 0);
+  await card(boss, T1).getByRole('button', { name: '＋1' }).click(); await card(f, T1).getByText('△ いけるかも 2人').waitFor(); await num(f, T1, 0);
+  await card(boss, T1).getByLabel('一言メモ').fill('仕事しだい'); await card(boss, T1).getByRole('button', { name: '保存' }).click(); await card(f, T1).getByText('仕事しだい').waitFor(); await boss.waitForTimeout(400);
+  await card(f, T1).getByRole('button', { name: '行けます' }).click(); await num(boss, T1, 1); eq.equal(await card(boss, T1).locator('.people').first().locator('b').first().innerText(), 'テスト花子');
+  if (T1.slice(0, 7) !== T0.slice(0, 7)) await btn(boss, '次の月').click(); await boss.locator(`[data-cal="${T1}"]`, { hasText: '△2' }).waitFor(); await boss.evaluate(() => scrollTo(0, 0)); await boss.waitForTimeout(300); await boss.screenshot({ path: shots + 'maybe.png', fullPage: true });
+  await card(boss, T1).getByRole('button', { name: '行けますに変える' }).click(); await num(f, T1, 3); await card(f, T1).getByText('仕事しだい').waitFor(); eq.equal(await card(f, T1).getByText('△').count(), 0);
+  await card(boss, T1).getByRole('button', { name: 'いけるかもに変える' }).click(); await num(f, T1, 1); await card(boss, T1).getByRole('button', { name: /取り消し/ }).click(); await card(f, T1).getByRole('button', { name: /取り消し/ }).click(); await num(boss, T1, 0); did('いけるかも：人数に入らない・下に出る・1回で切りかえ・取り消し');
 
   // スコア
   await btn(boss, 'メニュー').click(); await btn(boss, '自分のプロフィール（名前・スコア）').click(); await boss.getByLabel('平均スコア').fill('90台前半'); await boss.getByLabel('前回スコア').fill('９２');

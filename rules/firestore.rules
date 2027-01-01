@@ -83,12 +83,13 @@ service cloud.firestore {
       }
       allow read: if isAdmin() || isMember();
       allow create, update: if isMember()
-        && request.resource.data.keys().hasOnly(['date', 'memberId', 'name', 'guests', 'memo', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['date', 'memberId', 'name', 'guests', 'memo', 'updatedAt', 'maybe'])
         && request.resource.data.keys().hasAll(['date', 'memberId', 'name', 'guests', 'memo', 'updatedAt'])
         && request.resource.data.memberId == myId()
         && openDay(request.resource.data.date)
         && entryId == request.resource.data.date + '_' + myId()
         && request.resource.data.name == get(path(['members', myId()])).data.name
+        && (!('maybe' in request.resource.data) || request.resource.data.maybe is bool)
         && request.resource.data.guests is int
         && request.resource.data.guests >= 0 && request.resource.data.guests <= 3
         && request.resource.data.memo is string && request.resource.data.memo.size() <= 40

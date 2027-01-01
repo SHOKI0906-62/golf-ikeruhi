@@ -60,12 +60,17 @@ test('自分の予定：書ける・変えられる・消せる', async () => {
   await ok(put(a, 'a', D, { guests: 3, memo: '午後だけ' })); await ok(put(a, 'a', jst(0))); await ok(deleteDoc(doc(a, `entries/${D}_a`)));
   await ok(deleteDoc(doc(a, `entries/${D}_a`)));
 });
+test('いけるかも：自分の分は入れられる・行けますに変えられる。他人の分と招待なしはだめ', async () => {
+  await ok(put(a, 'a', D, { maybe: true, guests: 1 })); await ok(put(a, 'a', D)); await ok(put(a, 'a', D, { maybe: false }));
+  await no(put(a, 'b', D, { maybe: true })); await no(updateDoc(doc(a, `entries/${D}_b`), { maybe: true })); await no(updateDoc(doc(boss, `entries/${D}_a`), { maybe: true }));
+  await no(put(out, 'x', D, { maybe: true })); await no(put(anon, 'x', D, { maybe: true }));
+});
 test('他人の予定：書けない・変えられない・消せない', async () => {
   await no(put(a, 'b', D, { memo: 'いたずら' })); await no(updateDoc(doc(a, `entries/${D}_b`), { guests: 3 })); await no(deleteDoc(doc(a, `entries/${D}_b`)));
   await no(setDoc(doc(a, `entries/${D}_a2`), entry('a'))); await no(put(a, 'a', D, { name: 'b' }));
 });
 test('おかしな予定：同伴4人・マイナス・長いメモ・過去・変な日付・余計な項目はだめ', async () => {
-  for (const x of [{ guests: 4 }, { guests: -1 }, { guests: 1.5 }, { guests: '1' }, { memo: 'あ'.repeat(41) }, { memo: 1 }, { extra: 1 }, { updatedAt: Timestamp.fromMillis(0) }]) await no(put(a, 'a', D, x));
+  for (const x of [{ guests: 4 }, { guests: -1 }, { guests: 1.5 }, { guests: '1' }, { memo: 'あ'.repeat(41) }, { memo: 1 }, { extra: 1 }, { maybe: 'yes' }, { maybe: 1 }, { updatedAt: Timestamp.fromMillis(0) }]) await no(put(a, 'a', D, x));
   await no(put(a, 'a', jst(-1))); await no(put(a, 'a', '2099-13-01')); await no(put(a, 'a', 'zzz'));
 });
 test('スコア：本人は入れられる・変えられる・空欄に戻せる', async () => {

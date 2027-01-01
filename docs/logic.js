@@ -17,9 +17,6 @@ export function groupText(n) {
   if (!full) return `あと${4 - rest}人で1組`;
   return `${full}組＋${rest}人、あと${4 - rest}人で${full + 1}組目`;
 }
-export const lineText = (date, n, going, link) =>
-  `${shortDate(date)} ${going ? '行けます' : 'ゴルフ'}（今${n}人、${n ? groupText(n) : 'メンバー募集中'}）\n${link}`;
-
 // 例：（平均90台前半・前回92 1/10）。空欄の項目は出さない
 export function scoreText(m) {
   const parts = [m?.avg && `平均${m.avg}`, m?.last && `前回${m.last} ${shortDate(m.lastDate)}`].filter(Boolean);

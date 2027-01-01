@@ -1,6 +1,6 @@
 import * as fb from './vendor/firebase.js';
 import config from './config.js';
-import { jstDate, addDays, addMonths, weekday, shortDate, longDate, total, groupText, lineText, scoreText, newKey, readLink, detect } from './logic.js';
+import { jstDate, addDays, addMonths, weekday, shortDate, longDate, total, groupText, scoreText, newKey, readLink, detect } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app'), sheet = $('sheet'), sheetBody = $('sheetBody');
@@ -230,10 +230,11 @@ function on(date) {
 /* ---------- 書き込み ---------- */
 async function save(date, patch) {
   const old = entries.find((e) => e.date === date && e.memberId === myId);
+  const { maybe = !!old?.maybe, ...rest } = patch;
   try {
     await fb.setDoc(ref('entries', `${date}_${myId}`), {
       date, memberId: myId, name: members.get(myId).name,
-      guests: old?.guests ?? 0, memo: old?.memo ?? '', ...patch, updatedAt: fb.serverTimestamp(),
+      guests: old?.guests ?? 0, memo: old?.memo ?? '', ...rest, ...(maybe && { maybe: true }), updatedAt: fb.serverTimestamp(),
     });
   } catch (e) { console.error(e); toast('保存できませんでした。開き直してください'); }
 }
@@ -261,22 +262,31 @@ function render() {
     calendar(today));
   if (openDate && sheet.open) fillDay();
 }
+const split = (date) => {
+  const list = on(date);
+  return { go: list.filter((e) => !e.maybe), may: list.filter((e) => e.maybe), me: list.find((e) => e.memberId === myId) };
+};
 function dayCard(date, label) {
-  const list = on(date), n = total(list), me = list.find((e) => e.memberId === myId);
-  const past = date < jstDate();
-  return h('section', { class: 'day' + (me ? ' on' : ''), 'data-date': date },
+  // 人数と組数は「行けます」だけで数える。「いけるかも」は下に分けて出す
+  const { go, may, me } = split(date), n = total(go);
+  const past = date < jstDate(), going = me && !me.maybe, maybe = me?.maybe;
+  const people = (list) => h('ul', { class: 'people' }, list.map((e) => h('li', {},
+    h('b', {}, nameOf(e) + (e.guests ? ` ＋${e.guests}` : '')),
+    !label && h('small', { class: 'score' }, scoreText(members.get(e.memberId))), e.memo && h('span', {}, e.memo))));
+  return h('section', { class: 'day' + (going ? ' on' : ''), 'data-date': date },
     h('div', { class: 'top' },
       h('h2', { class: 'when' }, label && h('span', {}, label), h('small', {}, longDate(date))),
       h('div', { class: 'num' }, String(n), h('small', {}, '人'))),
     h('div', { class: 'group' }, groupText(n)),
-    list.length > 0 && h('ul', { class: 'people' }, list.map((e) => h('li', {},
-      h('b', {}, nameOf(e) + (e.guests ? ` ＋${e.guests}` : '')),
-      !label && h('small', { class: 'score' }, scoreText(members.get(e.memberId))), e.memo && h('span', {}, e.memo)))),
-    !past && h('button', { class: 'go wide ' + (me ? 'on' : 'primary'), 'aria-pressed': String(!!me), onclick: () => (me ? cancel(date) : save(date, {})) },
-      me ? '✓ 行けます（押すと取り消し）' : '行けます'),
+    go.length > 0 && people(go),
+    may.length > 0 && h('div', { class: 'maybes' }, h('p', { class: 'label' }, `△ いけるかも ${total(may)}人（上の人数には入りません）`), people(may)),
+    !past && h('div', { class: 'choose' },
+      h('button', { class: 'go ' + (going ? 'on' : 'primary'), 'aria-pressed': String(!!going), onclick: () => (going ? cancel(date) : save(date, { maybe: false })) },
+        going ? '✓ 行けます（押すと取り消し）' : maybe ? '行けますに変える' : '行けます'),
+      h('button', { class: maybe ? 'may on' : 'may', 'aria-pressed': String(!!maybe), onclick: () => (maybe ? cancel(date) : save(date, { maybe: true })) },
+        maybe ? '✓ いけるかも（押すと取り消し）' : going ? 'いけるかもに変える' : 'いけるかも')),
     me?.pending && h('p', { class: 'quiet' }, '送信中…'),
-    me && !past && mine(date, me),
-    !past && h('a', { class: 'btn line wide', target: '_blank', rel: 'noopener', href: 'https://line.me/R/share?text=' + encodeURIComponent(lineText(date, n, !!me, appLink)) }, 'LINEで知らせる'));
+    me && !past && mine(date, me));
 }
 function mine(date, me) {
   const input = h('input', { type: 'text', maxlength: 40, value: me.memo, placeholder: '例：午後だけ', 'aria-label': '一言メモ', 'data-memo': true });
@@ -299,9 +309,9 @@ function calendar(today) {
   const cells = ['日', '月', '火', '水', '木', '金', '土'].map((w, i) => h('div', { class: 'w' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') }, w));
   for (let i = 0; i < weekday(first); i++) cells.push(h('div'));
   for (let d = first; d < next; d = addDays(d, 1)) {
-    const date = d, list = on(d), n = total(list), w = weekday(d);
-    const cls = [n >= 4 ? 'full' : n ? 'some' : '', d === today && 'today', d < today && 'past', list.some((e) => e.memberId === myId) && 'mine', w === 0 && 'sun', w === 6 && 'sat'].filter(Boolean).join(' ');
-    cells.push(h('button', { class: cls, 'data-cal': d, 'aria-label': `${longDate(d)} ${n}人`, onclick: () => openDay(date) }, h('span', {}, String(+d.slice(8))), n > 0 && h('b', {}, String(n))));
+    const date = d, { go, may, me } = split(d), n = total(go), m = total(may), w = weekday(d);
+    const cls = [n >= 4 ? 'full' : n ? 'some' : '', d === today && 'today', d < today && 'past', me && 'mine', w === 0 && 'sun', w === 6 && 'sat'].filter(Boolean).join(' ');
+    cells.push(h('button', { class: cls, 'data-cal': d, 'aria-label': `${longDate(d)} ${n}人${m ? `、いけるかも${m}人` : ''}`, onclick: () => openDay(date) }, h('span', {}, String(+d.slice(8))), n > 0 && h('b', {}, String(n)), m > 0 && h('small', {}, `△${m}`)));
   }
   const move = (n) => () => { month = addMonths(month, n); render(); };
   return h('section', { class: 'cal' },
@@ -310,7 +320,7 @@ function calendar(today) {
       h('h2', {}, `${+month.slice(0, 4)}年${+month.slice(5)}月`),
       h('button', { 'aria-label': '次の月', disabled: month >= addMonths(thisMonth, 11), onclick: move(1) }, '›')),
     h('div', { class: 'grid' }, cells),
-    h('p', { class: 'legend' }, '数字は合計人数。濃い緑は4人以上、', h('i'), ' は自分が行く日'));
+    h('p', { class: 'legend' }, '数字は行ける人数（濃い緑は4人以上）。△はいけるかもの人数。', h('i'), ' は自分が入れた日'));
 }
 
 /* ---------- 下から出る画面 ---------- */

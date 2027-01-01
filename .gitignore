@@ -1,0 +1,5 @@
+node_modules/
+private/
+tests/.generated.rules
+tests/shots/
+*.log

@@ -1,0 +1,83 @@
+// 本物のブラウザ(スマホの大きさ)で、練習用Firebaseにつないで操作する
+import http from 'node:http'; import fs from 'node:fs'; import { createRequire } from 'node:module'; import eq from 'node:assert/strict';
+import { ADMIN, jst } from './lib.mjs';
+const { chromium, devices } = createRequire('/opt/')('playwright');
+const root = new URL('../docs/', import.meta.url).pathname, shots = new URL('./shots/', import.meta.url).pathname; fs.mkdirSync(shots, { recursive: true });
+const cfg = `export default {apiKey:'demo',authDomain:'demo-golf.firebaseapp.com',projectId:'demo-golf',appId:'x',emulator:true}`;
+// Googleの選択画面だけは、この環境から外につながらないため代役を使う（ログイン後の判定は本物の練習用Firebase）
+const { buildSync } = await import('esbuild');
+const standin = buildSync({ stdin: { resolveDir: root + '../tests', contents: `export * from './firebase-entry.js'; import { signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
+  export const signInWithPopup = (a) => signInWithCredential(a, GoogleAuthProvider.credential(JSON.stringify({ sub: 'g-' + window.__email, email: window.__email, email_verified: true })));` }, bundle: true, format: 'esm', write: false }).outputFiles[0].text;
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
+const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; if (p === '/') p = '/index.html'; if (p === '/config.js') { r.setHeader('content-type', 'text/javascript'); return r.end(cfg); }
+  if (p === '/vendor/firebase.js' && (q.headers.cookie || '').includes('standin')) { r.setHeader('content-type', 'text/javascript'); return r.end(standin); }
+  const f = root + p; if (!fs.existsSync(f)) { r.statusCode = 404; return r.end(); } r.setHeader('content-type', types[p.split('.').pop()]); r.end(fs.readFileSync(f)); }).listen(5055);
+const B = 'http://127.0.0.1:5055/', T0 = jst(0), T1 = jst(1);
+await fetch('http://127.0.0.1:8080/emulator/v1/projects/demo-golf/databases/(default)/documents', { method: 'DELETE' });
+await fetch('http://127.0.0.1:9099/emulator/v1/projects/demo-golf/accounts', { method: 'DELETE', headers: { authorization: 'Bearer owner' } });
+const br = await chromium.launch(), errs = [];
+const { defaultBrowserType: _, ...iphone } = devices['iPhone 13'];
+const ctx = async (o = {}) => { const c = await br.newContext({ ...iphone, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', ...o }); c.setDefaultTimeout(9000); return c; };
+const open = async (c, url) => { const p = await c.newPage(); p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => d.accept()); await p.goto(url); return p; };
+const see = (p, t) => p.getByText(t).first().waitFor(); const btn = (p, n) => p.getByRole('button', { name: n, exact: true });
+const card = (p, d) => p.locator(`#app .day[data-date="${d}"]`);
+const num = (p, d, n) => card(p, d).locator('.num', { hasText: new RegExp(`^${n}人$`) }).waitFor();
+let step = ''; const did = (s) => { console.log('✓ ' + s); step = s; };
+try {
+  // 管理者：Googleの選択画面(練習用)でログイン
+  const cb = await ctx(); await cb.addCookies([{ name: 'standin', value: '1', url: B }]); const boss = await open(cb, B); await see(boss, '招待された人だけが使えます'); await boss.screenshot({ path: shots + 'landing.png' });
+  const google = async (p, trigger, email) => { await p.evaluate((e) => { window.__email = e; }, email); await trigger(); };
+  await google(boss, () => btn(boss, '管理者の方はこちら').click(), 'evil@example.com'); await see(boss, 'evil@example.com は管理者ではありません'); did('管理者でないGoogleアカウントは、はじかれる');
+  await google(boss, () => btn(boss, '管理者の方はこちら').click(), ADMIN); await boss.getByLabel('名前').fill('テスト太郎'); await btn(boss, '参加する').click();
+  await btn(boss, 'あとでやる').click(); await btn(boss, 'メニュー').click(); await btn(boss, '管理画面').click(); await btn(boss, '招待リンクを作る').click();
+  const inv = decodeURIComponent((await boss.getByRole('link', { name: 'LINEで招待する' }).getAttribute('href')).split('text=')[1]).split('\n')[1];
+  eq.match(inv, /\?openExternalBrowser=1#i=[\w-]{24}$/); await boss.screenshot({ path: shots + 'admin.png' }); await btn(boss, '閉じる').click(); did('管理者が参加し、外のブラウザで開く招待リンクを作れる');
+
+  // LINEの中
+  const cl = await ctx({ userAgent: iphone.userAgent + ' Line/14.0.0' }), ln = await open(cl, inv); await see(ln, 'Safariで開いてください'); eq.equal(await ln.locator('input').count(), 0);
+  eq.equal(await ln.getByRole('link', { name: 'Safariで開く' }).getAttribute('href'), inv); await ln.screenshot({ path: shots + 'line.png' }); did('LINEの中では名前欄を出さず、Safariへ案内する');
+
+  // 仲間：Safariで参加 → ホーム画面(別の入れ物)
+  const cf = await ctx(), f = await open(cf, inv); await f.getByLabel('名前').fill('テスト花子'); await f.screenshot({ path: shots + 'join.png' }); await btn(f, '参加する').click(); await see(f, 'これで名前を入れ直さずに使えます');
+  const homeUrl = f.url(); eq.match(homeUrl, /#h=/); await f.screenshot({ path: shots + 'home.png' }); await btn(f, 'あとでやる').click(); await f.waitForFunction(() => !location.hash);
+  const ch = await ctx(); await ch.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true })); const home = await open(ch, homeUrl);
+  await btn(home, 'メニュー').waitFor(); did('ホーム画面のアイコンから、名前なしで同じ人として入れる');
+  await f.reload(); await card(f, T0).waitFor(); did('次に開いたときは、入力なしで入れる');
+
+  // 行けます・同伴・メモ・取り消し
+  await card(boss, T0).getByRole('button', { name: '行けます' }).click(); await num(boss, T0, 1); await card(boss, T0).getByRole('button', { name: '＋1' }).click(); await num(f, T0, 2);
+  await card(f, T0).getByText('テスト太郎 ＋1').waitFor(); await card(f, T0).getByText('あと2人で1組').waitFor();
+  const text = decodeURIComponent((await card(boss, T0).getByRole('link', { name: 'LINEで知らせる' }).getAttribute('href')).split('text=')[1]);
+  eq.equal(text, `${+T0.slice(5, 7)}/${+T0.slice(8)} 行けます（今2人、あと2人で1組）\n${B}?openExternalBrowser=1`); did('行けます・＋1・LINEの文（招待コードは入らない）');
+  await card(home, T0).getByRole('button', { name: '行けます' }).click(); await num(boss, T0, 3); await card(home, T0).getByRole('button', { name: '＋2' }).click(); await num(boss, T0, 5); await see(boss, '1組＋1人、あと3人で2組目');
+  await card(home, T0).getByLabel('一言メモ').fill('午後だけ'); await card(home, T0).getByRole('button', { name: '保存' }).click(); await card(boss, T0).getByText('午後だけ').waitFor();
+  await card(f, T0).getByRole('button', { name: /取り消し/ }).waitFor(); did('5人目から2組目・メモ・Safariとホーム画面で同じ人（二重にならない）');
+  await card(boss, T1).getByRole('button', { name: '行けます' }).click(); await num(boss, T1, 1); await card(boss, T1).getByRole('button', { name: /取り消し/ }).click(); await num(f, T1, 0); did('もう一度押すと取り消し');
+
+  // スコア
+  await btn(boss, 'メニュー').click(); await btn(boss, '自分のプロフィール（名前・スコア）').click(); await boss.getByLabel('平均スコア').fill('90台前半'); await boss.getByLabel('前回スコア').fill('９２');
+  await btn(boss, '保存').last().click(); await see(boss, '両方入れるか'); await boss.getByLabel('ラウンドした日').fill('2026-01-10'); await btn(boss, '保存').last().click(); await see(boss, '保存しました'); await boss.screenshot({ path: shots + 'profile.png' }); await btn(boss, '閉じる').click();
+  await f.locator(`[data-cal="${T0}"]`).click(); await f.locator('dialog').getByText('（平均90台前半・前回92 1/10）').waitFor(); eq.equal(await f.locator('#app .score').count(), 0);
+  eq.equal((await f.locator('dialog li', { hasText: 'テスト花子' }).locator('.score').innerText()), ''); await f.screenshot({ path: shots + 'day.png' }); await btn(f, '閉じる').click(); did('スコアは日付の先だけに出る。空欄の人は出ない');
+  await btn(boss, 'メニュー').click(); await btn(boss, '自分のプロフィール（名前・スコア）').click(); for (const x of ['平均スコア', '前回スコア', 'ラウンドした日']) await boss.getByLabel(x).fill(''); await btn(boss, '保存').last().click();
+  await f.locator(`[data-cal="${T0}"]`).click(); await f.waitForFunction(() => !document.querySelector('dialog').innerText.includes('平均')); await btn(f, '閉じる').click(); await btn(boss, '閉じる').click(); did('スコアを空欄に戻すと消える');
+  // 日付の先からも書ける・予定を先の日にも
+  const D5 = jst(1); await home.locator(`[data-cal="${D5}"]`).count() || await btn(home, '次の月').click(); await home.locator(`[data-cal="${D5}"]`).click(); await home.locator('dialog').getByRole('button', { name: '行けます' }).click(); await num(boss, T1, 1); await btn(home, '閉じる').click(); did('カレンダーの日付からも書ける');
+  await boss.evaluate(() => scrollTo(0, 0)); await boss.waitForTimeout(300); await boss.screenshot({ path: shots + 'main.png', fullPage: true });
+  eq.ok(await boss.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '横にはみ出さない');
+
+  // 名前と招待のない人
+  const cx = await ctx(), x = await open(cx, B); await see(x, '招待された人だけが使えます'); eq.ok(!/テスト太郎|テスト花子/.test(await x.content()));
+  await x.goto(B + '#i=' + 'w'.repeat(24)); await x.getByLabel('名前').fill('だれか'); await btn(x, '参加する').click(); await see(x, 'この招待リンクは古いようです'); eq.ok(!/テスト太郎|テスト花子/.test(await x.content())); did('招待のない人・間違ったコードの人には、何も見えない');
+  await x.goto('about:blank'); await x.goto(homeUrl); await see(x, '時間切れか使用ずみ'); did('使用ずみの引き継ぎリンクは使えない');
+
+  // 削除
+  await btn(boss, 'メニュー').click(); await btn(boss, '管理画面').click(); await btn(boss, '外す').click(); await see(boss, 'テスト花子さんを外しました'); await btn(boss, '閉じる').click(); await num(boss, T0, 2); await num(boss, T1, 0);
+  for (const p of [f, home]) await see(p, '今はメンバーに入っていません'); did('外すと、今日からの予定と同伴者も消え、本人の画面もすぐ閉じる');
+  await f.goto('about:blank'); await f.goto(inv); await f.getByLabel('名前').fill('テスト花子'); await btn(f, '参加する').click(); await btn(f, 'あとでやる').click(); await num(f, T0, 2); did('入り直しても人数は二重にならない');
+
+  // Android
+  const { defaultBrowserType: __, ...px } = devices['Pixel 7']; const ca = await ctx(px), an = await open(ca, inv); await an.getByLabel('名前').fill('あんど'); await btn(an, '参加する').click(); await btn(an, 'メニュー').click(); await btn(an, 'ホーム画面に追加する').click(); await see(an, 'Chromeの右上'); did('Androidでも参加できる');
+  eq.deepEqual(errs, []); console.log('ALL OK');
+} catch (e) { console.log('✗ 「' + step + '」の次で失敗\n', e.message.slice(0, 900), errs); let i = 0; for (const c of br.contexts()) for (const p of c.pages()) await p.screenshot({ path: `${shots}fail${i++}.png` }).catch(() => {}); process.exitCode = 1; }
+await br.close(); srv.close();

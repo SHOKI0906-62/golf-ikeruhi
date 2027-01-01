@@ -1,0 +1,462 @@
+import * as fb from './vendor/firebase.js';
+import config from './config.js';
+import { jstDate, addDays, addMonths, weekday, shortDate, longDate, total, groupText, lineText, scoreText, newKey, readLink, detect } from './logic.js';
+
+const $ = (id) => document.getElementById(id);
+const app = $('app'), sheet = $('sheet'), sheetBody = $('sheetBody');
+const env = detect(navigator.userAgent, navigator.standalone === true || matchMedia('(display-mode: standalone)').matches, navigator.maxTouchPoints);
+const base = location.origin + location.pathname.replace(/index\.html$/, '');
+const appLink = base + '?openExternalBrowser=1';
+
+// 文字は必ずテキストとして入れる（HTMLとして解釈させない）
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+  return el;
+}
+let toastTimer;
+function toast(msg) {
+  // 開いているダイアログより手前に出す
+  (sheet.open ? sheet : document.body).append($('toast'));
+  $('toast').textContent = msg;
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 3500);
+}
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); toast('コピーしました'); }
+  catch { prompt('長押しでコピーしてください', text); }
+}
+const denied = (e) => e?.code === 'permission-denied';
+const setHash = (hash) => history.replaceState(null, '', location.pathname + location.search + hash);
+
+let auth, db, user = null, myId = null, admin = false;
+let entries = [], members = new Map(), membersReady = false, entriesReady = false;
+let month = jstDate().slice(0, 7), openDate = null, onMembers = null, stops = [];
+const ref = (...p) => fb.doc(db, ...p);
+
+/* ---------- 起動 ---------- */
+let bootNo = 0;
+async function boot(notice) {
+  const no = ++bootNo;
+  stops.forEach((s) => s()); stops = [];
+  if (sheet.open) sheet.close();
+  myId = null; admin = false;
+  if (env.inApp) return showInApp();
+  try {
+    if (user) {
+      const [id, isAdm] = await Promise.all([findMember(), checkAdmin()]);
+      if (no !== bootNo) return;
+      myId = id; admin = isAdm;
+    }
+    const link = readLink(location.hash);
+    if (!myId && link.handoff) {
+      const r = await redeem(link.handoff);
+      if (no !== bootNo) return;
+      if (r) { myId = r; setHash(''); toast('引き継ぎました'); }
+      else notice = 'この引き継ぎは、時間切れか使用ずみです。';
+    }
+    if (myId) { if (location.hash) setHash(''); return start(); }
+    if (link.invite || admin) return showJoin(link.invite, notice);
+    showLanding(notice);
+  } catch (e) {
+    console.error(e);
+    if (no === bootNo) showRetry();
+  }
+}
+async function findMember() {
+  const d = await fb.getDoc(ref('devices', user.uid));
+  if (!d.exists()) return null;
+  try {
+    const m = await fb.getDoc(ref('members', d.data().memberId));
+    return m.exists() ? m.id : null;
+  } catch (e) { if (denied(e)) return null; throw e; }
+}
+async function checkAdmin() {
+  if (user.isAnonymous) return false;
+  try { await fb.getDoc(ref('config', 'invite')); return true; }
+  catch (e) { if (denied(e)) return false; throw e; }
+}
+async function ensureUser() {
+  if (!user) user = (await fb.signInAnonymously(auth)).user;
+}
+
+/* ---------- 引き継ぎ（名前の入れ直しを防ぐ） ---------- */
+async function makeHandoff() {
+  const key = newKey();
+  await fb.setDoc(ref('handoffs', key), { memberId: myId, createdAt: fb.serverTimestamp() });
+  return key;
+}
+async function redeem(key) {
+  await ensureUser();
+  const s = await fb.getDoc(ref('handoffs', key));
+  if (!s.exists()) return null;
+  const batch = fb.writeBatch(db);
+  batch.set(ref('devices', user.uid), { memberId: s.data().memberId, handoff: key });
+  batch.delete(ref('handoffs', key));
+  try { await batch.commit(); } catch (e) { if (denied(e)) return null; throw e; }
+  return findMember();
+}
+
+/* ---------- 参加する前の画面 ---------- */
+const page = (...kids) => app.replaceChildren(h('div', { class: 'page' }, ...kids));
+
+function showInApp() {
+  const url = new URL(location.href);
+  url.searchParams.set('openExternalBrowser', '1');
+  page(
+    h('h1', {}, `${env.browser}で開いてください`),
+    h('p', {}, `今は${env.line ? 'LINE' : 'ほかのアプリ'}の中の画面です。ここで名前を入れると、次に開いたときに入れ直しになります。`),
+    env.line && h('a', { class: 'btn primary go', href: url.href }, `${env.browser}で開く`),
+    h('div', { class: 'box stack' },
+      h('b', {}, env.line ? 'ボタンで開かないとき' : '開き方'),
+      h('ol', { class: 'steps' },
+        h('li', {}, '下のボタンでリンクをコピー'),
+        h('li', {}, `${env.browser}を開く`),
+        h('li', {}, '上か下の、アドレスを入れる場所に貼り付けて開く')),
+      h('button', { onclick: () => copy(url.href) }, 'リンクをコピー')));
+}
+function showRetry() {
+  page(h('h1', {}, 'つながりませんでした'),
+    h('p', {}, '電波のよいところで、もう一度押してください。名前の入れ直しはいりません。'),
+    h('button', { class: 'primary go', onclick: () => { app.replaceChildren(h('p', { class: 'loading' }, '読み込み中…')); boot(); } }, 'もう一度'));
+}
+function showLanding(notice) {
+  const input = h('input', { type: 'text', placeholder: '招待リンクを貼り付け', 'aria-label': '招待リンク', autocomplete: 'off' });
+  page(
+    h('h1', {}, '招待された人だけが使えます'),
+    notice && h('p', { class: 'warn' }, notice),
+    h('p', {}, 'LINEなどで届いた「招待リンク」を開いてください。'),
+    env.ios && !env.standalone && h('p', { class: 'box' }, 'ホーム画面に追加した人は、ホーム画面のアイコンから開いてください。名前の入れ直しはいりません。'),
+    h('form', { class: 'box stack', onsubmit: (e) => {
+      e.preventDefault();
+      const l = readLink(input.value);
+      if (!l.invite && !l.handoff) return toast('招待リンクではないようです');
+      setHash(l.invite ? '#i=' + l.invite : '#h=' + l.handoff);
+      boot();
+    } }, h('b', {}, 'ここにリンクを貼り付けてもOK'), input, h('button', {}, '開く')),
+    h('button', { onclick: () => googleLogin() }, '管理者の方はこちら'));
+}
+function showJoin(code, notice) {
+  const input = h('input', { type: 'text', maxlength: 20, placeholder: '例：ニックネーム', 'aria-label': '名前', autocomplete: 'nickname', required: true });
+  const btn = h('button', { class: 'primary go' }, '参加する');
+  const note = h('p', { class: 'warn', hidden: !notice }, notice || '');
+  page(
+    h('h1', {}, '名前を入れてください'),
+    h('p', {}, 'ニックネームでOKです。仲間の画面に出ます。'),
+    note,
+    h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) return input.focus();
+      btn.disabled = true;
+      try {
+        await ensureUser();
+        const batch = fb.writeBatch(db);
+        batch.set(ref('devices', user.uid), code ? { memberId: user.uid, code } : { memberId: user.uid });
+        batch.set(ref('members', user.uid), { name, joinedAt: fb.serverTimestamp() });
+        await batch.commit();
+        myId = user.uid;
+        setHash('');
+        start();
+        if (env.ios && !env.standalone) openHome(true);
+      } catch (err) {
+        btn.disabled = false;
+        note.hidden = false;
+        note.textContent = denied(err)
+          ? 'この招待リンクは古いようです。新しいリンクをもらってください。'
+          : 'つながりませんでした。電波のよいところで、もう一度押してください。';
+      }
+    } }, input, btn),
+    h('p', { class: 'quiet' }, env.ios && !env.standalone
+      ? 'ホーム画面への追加は、名前を入れたあとに案内します。先に追加しないでください。'
+      : '次からは、名前を入れずに開けます。'));
+  input.focus();
+}
+
+/* ---------- 管理者ログイン ---------- */
+async function googleLogin(handoff) {
+  const provider = new fb.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' }); // 毎回アカウントを選ばせる
+  try {
+    user = (await fb.signInWithPopup(auth, provider)).user;
+    const email = user.email;
+    if (handoff && !(await findMember())) await redeem(handoff);
+    const ok = await checkAdmin();
+    if (!ok && !(await findMember())) { await fb.signOut(auth); user = null; }
+    await boot(ok ? null : `${email} は管理者ではありません。アカウントを選び直してください。`);
+    toast(ok ? '管理者として入りました' : `${email} は管理者ではありません`);
+  } catch (e) {
+    console.error(e);
+    if (/popup-closed|cancelled-popup/.test(e?.code)) return;
+    toast(env.standalone ? 'ここでは開けません。Safariでアプリを開いてログインしてください' : 'ログインできませんでした。もう一度押してください');
+  }
+}
+
+/* ---------- データの受信 ---------- */
+function start() {
+  membersReady = entriesReady = false;
+  entries = []; members = new Map();
+  month = jstDate().slice(0, 7);
+  const fail = (e) => { console.error(e); denied(e) ? boot('今はメンバーに入っていません。') : showRetry(); };
+  stops = [
+    fb.onSnapshot(fb.collection(db, 'members'), { includeMetadataChanges: true }, (s) => {
+      if (s.metadata.fromCache && !membersReady) return;
+      members = new Map(s.docs.map((d) => [d.id, d.data({ serverTimestamps: 'estimate' })]));
+      if (!s.metadata.fromCache && !members.has(myId)) return boot('今はメンバーに入っていません。');
+      membersReady = true; render(); onMembers?.();
+    }, fail),
+    fb.onSnapshot(fb.query(fb.collection(db, 'entries'), fb.where('date', '>=', month + '-01')), { includeMetadataChanges: true }, (s) => {
+      if (s.metadata.fromCache && !entriesReady) return;
+      entries = s.docs.map((d) => ({ ...d.data(), pending: d.metadata.hasPendingWrites }));
+      entriesReady = true; render();
+    }, fail),
+  ];
+}
+const nameOf = (e) => members.get(e.memberId)?.name ?? e.name;
+function on(date) {
+  const today = jstDate();
+  return entries
+    // 外した人の、今日以降の分は数えない（消し残しがあっても二重にならない）
+    .filter((e) => e.date === date && (date < today || members.has(e.memberId)))
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ja'));
+}
+
+/* ---------- 書き込み ---------- */
+async function save(date, patch) {
+  const old = entries.find((e) => e.date === date && e.memberId === myId);
+  try {
+    await fb.setDoc(ref('entries', `${date}_${myId}`), {
+      date, memberId: myId, name: members.get(myId).name,
+      guests: old?.guests ?? 0, memo: old?.memo ?? '', ...patch, updatedAt: fb.serverTimestamp(),
+    });
+  } catch (e) { console.error(e); toast('保存できませんでした。開き直してください'); }
+}
+async function cancel(date) {
+  try { await fb.deleteDoc(ref('entries', `${date}_${myId}`)); }
+  catch (e) { console.error(e); toast('取り消せませんでした。開き直してください'); }
+}
+
+/* ---------- メイン画面 ---------- */
+// メモの入力中に画面を作り直すと、日本語の変換が途切れるので待つ
+let waiting = false;
+const typing = () => document.activeElement?.dataset?.memo !== undefined;
+document.addEventListener('focusout', () => setTimeout(() => { if (waiting && !typing()) render(); }, 300));
+
+let shownDay = jstDate();
+function render() {
+  if (!myId || !membersReady || !entriesReady) return;
+  if (typing()) { waiting = true; return; }
+  waiting = false;
+  const today = shownDay = jstDate();
+  if (month < today.slice(0, 7)) month = today.slice(0, 7);
+  app.replaceChildren(
+    h('header', {}, h('h1', {}, 'ゴルフ行ける日'), h('button', { onclick: openMenu }, 'メニュー')),
+    h('div', { class: 'stack days' }, dayCard(today, '今日'), dayCard(addDays(today, 1), '明日')),
+    calendar(today));
+  if (openDate && sheet.open) fillDay();
+}
+function dayCard(date, label) {
+  const list = on(date), n = total(list), me = list.find((e) => e.memberId === myId);
+  const past = date < jstDate();
+  return h('section', { class: 'day' + (me ? ' on' : ''), 'data-date': date },
+    h('div', { class: 'top' },
+      h('h2', { class: 'when' }, label && h('span', {}, label), h('small', {}, longDate(date))),
+      h('div', { class: 'num' }, String(n), h('small', {}, '人'))),
+    h('div', { class: 'group' }, groupText(n)),
+    list.length > 0 && h('ul', { class: 'people' }, list.map((e) => h('li', {},
+      h('b', {}, nameOf(e) + (e.guests ? ` ＋${e.guests}` : '')),
+      !label && h('small', { class: 'score' }, scoreText(members.get(e.memberId))), e.memo && h('span', {}, e.memo)))),
+    !past && h('button', { class: 'go wide ' + (me ? 'on' : 'primary'), 'aria-pressed': String(!!me), onclick: () => (me ? cancel(date) : save(date, {})) },
+      me ? '✓ 行けます（押すと取り消し）' : '行けます'),
+    me?.pending && h('p', { class: 'quiet' }, '送信中…'),
+    me && !past && mine(date, me),
+    !past && h('a', { class: 'btn line wide', target: '_blank', rel: 'noopener', href: 'https://line.me/R/share?text=' + encodeURIComponent(lineText(date, n, !!me, appLink)) }, 'LINEで知らせる'));
+}
+function mine(date, me) {
+  const input = h('input', { type: 'text', maxlength: 40, value: me.memo, placeholder: '例：午後だけ', 'aria-label': '一言メモ', 'data-memo': true });
+  const saveMemo = () => {
+    const memo = input.value.trim();
+    const now = entries.find((e) => e.date === date && e.memberId === myId);
+    if (now && now.memo !== memo) { save(date, { memo }); toast('メモを保存しました'); }
+  };
+  input.addEventListener('change', saveMemo);
+  return h('div', { class: 'stack' },
+    h('div', {}, h('span', { class: 'label' }, '同伴者'),
+      h('div', { class: 'chips' }, [0, 1, 2, 3].map((g) =>
+        h('button', { 'aria-pressed': String(me.guests === g), onclick: () => save(date, { guests: g }) }, g ? `＋${g}` : 'なし')))),
+    h('form', { onsubmit: (e) => { e.preventDefault(); saveMemo(); input.blur(); } },
+      h('span', { class: 'label' }, '一言メモ（空欄でもOK）'),
+      h('div', { class: 'memo' }, input, h('button', {}, '保存'))));
+}
+function calendar(today) {
+  const first = month + '-01', next = addMonths(month, 1) + '-01', thisMonth = today.slice(0, 7);
+  const cells = ['日', '月', '火', '水', '木', '金', '土'].map((w, i) => h('div', { class: 'w' + (i === 0 ? ' sun' : i === 6 ? ' sat' : '') }, w));
+  for (let i = 0; i < weekday(first); i++) cells.push(h('div'));
+  for (let d = first; d < next; d = addDays(d, 1)) {
+    const date = d, list = on(d), n = total(list), w = weekday(d);
+    const cls = [n >= 4 ? 'full' : n ? 'some' : '', d === today && 'today', d < today && 'past', list.some((e) => e.memberId === myId) && 'mine', w === 0 && 'sun', w === 6 && 'sat'].filter(Boolean).join(' ');
+    cells.push(h('button', { class: cls, 'data-cal': d, 'aria-label': `${longDate(d)} ${n}人`, onclick: () => openDay(date) }, h('span', {}, String(+d.slice(8))), n > 0 && h('b', {}, String(n))));
+  }
+  const move = (n) => () => { month = addMonths(month, n); render(); };
+  return h('section', { class: 'cal' },
+    h('div', { class: 'calhead' },
+      h('button', { 'aria-label': '前の月', disabled: month <= thisMonth, onclick: move(-1) }, '‹'),
+      h('h2', {}, `${+month.slice(0, 4)}年${+month.slice(5)}月`),
+      h('button', { 'aria-label': '次の月', disabled: month >= addMonths(thisMonth, 11), onclick: move(1) }, '›')),
+    h('div', { class: 'grid' }, cells),
+    h('p', { class: 'legend' }, '数字は合計人数。濃い緑は4人以上、', h('i'), ' は自分が行く日'));
+}
+
+/* ---------- 下から出る画面 ---------- */
+function openSheet(title, ...kids) {
+  sheetBody.replaceChildren(h('div', { class: 'sheethead' }, h('h2', {}, title), h('button', { onclick: () => sheet.close() }, '閉じる')), ...kids.filter(Boolean));
+  if (!sheet.open) sheet.showModal();
+}
+sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+sheet.addEventListener('close', () => {
+  openDate = null; onMembers = null;
+  document.body.append($('toast'));
+  if (myId && location.hash) setHash(''); // 引き継ぎの鍵をURLに残さない
+  render();
+});
+function openDay(date) { openDate = date; onMembers = null; fillDay(); }
+function fillDay() {
+  const top = sheet.scrollTop;
+  openSheet(longDate(openDate), dayCard(openDate));
+  sheet.scrollTop = top;
+}
+function openMenu() {
+  openDate = null; onMembers = null;
+  openSheet('メニュー',
+    h('button', { class: 'primary', onclick: openProfile }, '自分のプロフィール（名前・スコア）'),
+    !env.standalone && h('button', { onclick: () => openHome(false) }, 'ホーム画面に追加する'),
+    admin ? h('button', { onclick: openAdmin }, '管理画面') : h('button', { onclick: openAdminLogin }, '管理者ログイン'));
+}
+function openProfile() {
+  const me = members.get(myId);
+  const field = (label, props) => { const input = h('input', props); return [h('label', { class: 'field' }, h('span', { class: 'label' }, label), input), input]; };
+  const [nameF, name] = field('名前', { type: 'text', maxlength: 20, value: me.name, required: true });
+  const [avgF, avg] = field('平均スコア', { type: 'text', maxlength: 12, value: me.avg, placeholder: '例：92、90台前半' });
+  const [lastF, last] = field('前回スコア', { type: 'text', inputmode: 'numeric', maxlength: 3, value: me.last, placeholder: '例：92' });
+  const [dateF, date] = field('ラウンドした日', { type: 'date', max: jstDate(), value: me.lastDate });
+  const btn = h('button', { class: 'primary go' }, '保存');
+  openSheet('自分のプロフィール', h('form', { class: 'box stack', novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    const half = (v) => v.trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+    const n = name.value.trim(), a = avg.value.trim(), l = half(last.value), d = date.value;
+    if (!n) return toast('名前を入れてください');
+    if (l && !(/^\d+$/.test(l) && +l >= 18 && +l <= 250)) return toast('前回スコアは、18〜250の数字で入れてください');
+    if (!l !== !d) return toast('前回スコアと日付は、両方入れるか、両方空欄にしてください');
+    if (d > jstDate()) return toast('ラウンドした日は、今日までの日付を入れてください');
+    const none = fb.deleteField();
+    btn.disabled = true;
+    try {
+      await fb.updateDoc(ref('members', myId), { name: n, avg: a || none, last: l ? +l : none, lastDate: d || none });
+      toast('保存しました');
+    } catch (err) { console.error(err); toast('保存できませんでした。もう一度押してください'); }
+    btn.disabled = false;
+  } }, nameF, avgF, lastF, dateF,
+    h('p', { class: 'quiet' }, 'スコアは空欄でもOKです。見られるのは仲間だけで、日付をタップした画面の名前の横に出ます。'), btn));
+}
+async function openHome(first) {
+  openDate = null; onMembers = null;
+  if (!env.ios) {
+    return openSheet('ホーム画面に追加する', h('ol', { class: 'steps box' },
+      h('li', {}, 'Chromeの右上の「︙」を押す'), h('li', {}, '「ホーム画面に追加」を押す'), h('li', {}, 'できたアイコンから開く')),
+      h('p', { class: 'quiet' }, '名前の入れ直しはいりません。'));
+  }
+  openSheet('ホーム画面に追加する', h('p', {}, '準備中…'));
+  let key;
+  try { key = await makeHandoff(); } catch (e) { console.error(e); return openSheet('ホーム画面に追加する', h('p', {}, '準備できませんでした。電波のよいところで、メニューからもう一度開いてください。')); }
+  if (!sheet.open) return;
+  // 今のURLに鍵を付ける → ホーム画面のアイコンがこのURLを覚える
+  setHash('#h=' + key);
+  openSheet(first ? '参加できました' : 'ホーム画面に追加する',
+    h('p', {}, first ? 'ホーム画面に追加すると、次から早く開けます。この案内を閉じずに、上から順にやってください。' : 'この案内を閉じずに、上から順にやってください。'),
+    h('ol', { class: 'steps box' },
+      h('li', {}, '画面の下か上にある共有ボタン（四角から上向きの矢印）を押す。見つからないときは「…」の中'),
+      h('li', {}, '「ホーム画面に追加」を押して、「追加」を押す'),
+      h('li', {}, '1時間以内に、ホーム画面のアイコンから一度開く')),
+    h('p', {}, 'これで名前を入れ直さずに使えます。'),
+    h('div', { class: 'box stack' }, h('b', {}, 'アイコンから開いて「招待された人だけ」と出たら'),
+      h('p', { class: 'quiet' }, '下のボタンでコピーして、その画面に貼り付けてください。このリンクは自分専用です。人に送らないでください。'),
+      h('button', { onclick: () => copy(base + '#h=' + key) }, '自分専用リンクをコピー')),
+    first && h('button', { onclick: () => sheet.close() }, 'あとでやる'));
+}
+async function openAdminLogin() {
+  openSheet('管理者ログイン', h('p', {}, '準備中…'));
+  let key;
+  try { key = await makeHandoff(); } catch { return openSheet('管理者ログイン', h('p', {}, '電波のよいところで、もう一度開いてください。')); }
+  openSheet('管理者ログイン', h('p', {}, '管理者のGoogleアカウントを選んでください。仲間の方は、ログインしなくて大丈夫です。'),
+    h('button', { class: 'primary go', onclick: () => googleLogin(key) }, 'Googleでログイン'));
+}
+
+/* ---------- 管理画面 ---------- */
+async function openAdmin() {
+  openDate = null;
+  openSheet('管理画面', h('p', {}, '読み込み中…'));
+  let code;
+  try { code = (await fb.getDoc(ref('config', 'invite'))).data()?.code; } catch { return openSheet('管理画面', h('p', {}, 'つながりませんでした。')); }
+  const link = () => `${appLink}#i=${code}`;
+  const renew = async () => {
+    const c = newKey();
+    try { await fb.setDoc(ref('config', 'invite'), { code: c }); code = c; draw(); toast('新しい招待リンクにしました'); }
+    catch (e) { console.error(e); toast('できませんでした'); }
+  };
+  const draw = (removed) => {
+    const names = [...members.values()].map((m) => m.name);
+    openSheet('管理画面',
+      removed && h('div', { class: 'warn stack' }, h('p', {}, `${removed}さんを外しました。もう参加してほしくない場合は、招待リンクも新しくしてください。`)),
+      h('div', { class: 'box stack' }, h('b', {}, '招待リンク'),
+        code ? [
+          h('a', { class: 'btn primary', target: '_blank', rel: 'noopener', href: 'https://line.me/R/share?text=' + encodeURIComponent('ゴルフ行ける日の招待リンクです。開いて名前を入れてください。\n' + link()) }, 'LINEで招待する'),
+          h('button', { onclick: () => copy(link()) }, '招待リンクをコピー'),
+          h('button', { class: 'danger', onclick: () => confirm('今の招待リンクは使えなくなります。参加ずみの人はそのまま使えます。新しくしますか？') && renew() }, '招待リンクを新しくする'),
+        ] : h('button', { class: 'primary', onclick: renew }, '招待リンクを作る')),
+      h('div', { class: 'box' }, h('b', {}, `メンバー（${members.size}人）`),
+        [...members].sort((a, b) => a[1].name.localeCompare(b[1].name, 'ja') || a[1].joinedAt - b[1].joinedAt).map(([id, m]) =>
+          h('div', { class: 'member' },
+            h('div', {}, h('b', {}, m.name), h('div', { class: 'quiet' }, `${shortDate(jstDate(m.joinedAt.toMillis()))} 参加`, names.filter((x) => x === m.name).length > 1 && '・同じ名前が2つあります。古い方を外してください')),
+            id === myId ? h('span', { class: 'quiet' }, '自分') : h('button', { class: 'danger', onclick: async (e) => {
+              if (!confirm(`${m.name}さん（${shortDate(jstDate(m.joinedAt.toMillis()))} 参加）を外しますか？\n今日からあとの「行けます」と同伴者も消えます。`)) return;
+              e.target.disabled = true;
+              try { await removeMember(id); draw(m.name); } catch (err) { console.error(err); e.target.disabled = false; toast('外せませんでした。もう一度押してください'); }
+            } }, '外す')))));
+  };
+  draw();
+  onMembers = () => draw();
+}
+async function removeMember(id) {
+  const today = jstDate();
+  const future = async () => (await fb.getDocs(fb.query(fb.collection(db, 'entries'), fb.where('memberId', '==', id)))).docs.filter((d) => d.data().date >= today);
+  // メンバーと予定をまとめて消す（全部消えるか、全部残るか）
+  const batch = fb.writeBatch(db);
+  (await future()).forEach((d) => batch.delete(d.ref));
+  batch.delete(ref('members', id));
+  await batch.commit();
+  // 消す直前に書き込まれた分が残っていれば消す
+  for (const d of await future()) await fb.deleteDoc(d.ref);
+}
+
+/* ---------- はじまり ---------- */
+const net = () => { $('offline').hidden = navigator.onLine; };
+addEventListener('online', net); addEventListener('offline', net); net();
+const refreshDay = () => { if (shownDay !== jstDate()) render(); }; // 日付が変わったら「今日」を更新
+document.addEventListener('visibilitychange', refreshDay); setInterval(refreshDay, 30000);
+
+if (env.inApp) showInApp();
+else if (!config.projectId) page(h('h1', {}, '準備中です'), h('p', {}, 'Firebaseの接続情報がまだ入っていません。'));
+else {
+  const { emulator, ...options } = config;
+  const fbApp = fb.initializeApp(options);
+  auth = fb.getAuth(fbApp); db = fb.getFirestore(fbApp);
+  if (emulator) { fb.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); fb.connectFirestoreEmulator(db, '127.0.0.1', 8080); }
+  const stop = fb.onAuthStateChanged(auth, (u) => { stop(); user = u; boot(); });
+  addEventListener('hashchange', () => { if (!myId) boot(); });
+}

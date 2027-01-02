@@ -17,6 +17,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="ゴルフ行ける日">
 <link rel="apple-touch-icon" href="icon-golf-ikeru-180.png">
+<!-- Androidのブラウザは、iPhone用の画像をタブに使うことがある。iPhone以外では外して、タブを「行」にする -->
+<script>/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) || document.querySelector('[rel=apple-touch-icon]').remove();</script>
 <link rel="icon" type="image/png" sizes="32x32" href="icon-tab-iku-32.png">
 <link rel="icon" type="image/png" sizes="96x96" href="icon-tab-iku-96.png">
 <link rel="stylesheet" href="style.css">

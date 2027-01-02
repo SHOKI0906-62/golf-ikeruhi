@@ -6,7 +6,7 @@ const [font, tabFont, out = 'docs'] = process.argv.slice(2);
 // maskable は Android 用。まんなかの直径80%の円に入れば、丸く切り抜かれても欠けない
 const jobs = [180, 192, 512].map((s) => [`icon-golf-ikeru-${s}.png`, s, ['GOLF', '行ける'], 0.84, 0.74])
   .concat([192, 512].map((s) => [`icon-golf-ikeru-maskable-${s}.png`, s, ['GOLF', '行ける'], 0.6, 0.52]))
-  .concat([32, 96].map((s) => [`icon-tab-iku-${s}.png`, s, ['行'], 0.9, 0.9]));
+  .concat([32, 96, 192].map((s) => [`icon-tab-iku-${s}.png`, s, ['行'], 0.9, 0.9]));
 (async () => {
   const b = await chromium.launch(), p = await b.newPage();
   const res = await p.evaluate(async ({ data, jobs }) => {

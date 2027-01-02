@@ -405,14 +405,12 @@ async function openScores() {
   catch (e) { console.error(e); return sheet.open && openSheet(title, h('p', {}, 'つながりませんでした。電波のよいところで、もう一度開いてください。')); }
   if (!sheet.open || myId !== id) return;
   const ranking = h('div', { class: 'stack' }), own = h('div', { class: 'stack' });
-  let busy = false;
-  const change = async (fn, msg) => {
-    if (busy) return false;
-    busy = true;
+  // 続けて押しても取りこぼさないよう、前の保存が終わってから順番に保存する
+  let queue = Promise.resolve();
+  const change = (fn, msg) => queue = queue.then(async () => {
     try { mineNow = await changeScores(fn); drawOwn(); toast(msg); return true; }
     catch (e) { console.error(e); toast('保存できませんでした。もう一度押してください'); return false; }
-    finally { busy = false; }
-  };
+  });
   const table = (name, note, list, value, empty) => h('section', { class: 'box rank' }, h('h3', {}, name), h('p', { class: 'quiet' }, note),
     list.length ? h('ol', {}, list.map((x) => h('li', { class: x.id === id && 'me' }, h('span', { class: 'place' + (x.place <= 3 ? ' top3' : '') }, String(x.place)), h('b', {}, x.name), h('span', { class: 'val' }, value(x)))))
       : h('p', { class: 'empty' }, empty));

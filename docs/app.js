@@ -358,11 +358,21 @@ function openMenu() {
   openSheet('メニュー',
     inviteButton(),
     h('button', { onclick: openScores }, 'スコア・ランキング'),
+    h('button', { onclick: openMembers }, 'メンバー'),
     h('button', { onclick: openProfile }, '自分のプロフィール'),
     !env.standalone ? h('button', { onclick: () => openHome(false) }, 'ホーム画面に追加する') : env.ios && h('button', { onclick: openNewIcon }, 'アイコンを新しくする'),
     admin ? h('button', { onclick: openAdmin }, '管理画面') : h('button', { onclick: openAdminLogin }, '管理者ログイン'));
 }
+// 全員が見られる一覧。名前だけを出す（紹介者・参加日・「外す」は管理画面だけ）
+function openMembers() {
+  openDate = null;
+  const draw = () => openSheet(`メンバー（${members.size}人）`, h('div', { class: 'box' },
+    [...members].sort((a, b) => a[1].name.localeCompare(b[1].name, 'ja')).map(([id, m]) =>
+      h('div', { class: 'member' }, h('b', {}, m.name), id === myId && h('span', { class: 'quiet' }, '自分')))));
+  draw(); onMembers = draw;
+}
 function openProfile() {
+  onMembers = null;
   const me = members.get(myId);
   const field = (label, props) => { const input = h('input', props); return [h('label', { class: 'field' }, h('span', { class: 'label' }, label), input), input]; };
   const [nameF, name] = field('名前', { type: 'text', maxlength: 20, value: me.name, required: true });

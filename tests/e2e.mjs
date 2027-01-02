@@ -50,6 +50,8 @@ try {
   eq.equal(await btn(f, '管理画面').count(), 0); await f.waitForTimeout(300); await f.screenshot({ path: shots + 'menu.png' });
   const cg = await ctx(), g = await open(cg, inv2); await g.getByLabel('名前').fill('テスト次郎'); await btn(g, '参加する').click(); await btn(g, 'あとでやる').click();
   await btn(boss, 'メニュー').click(); await btn(boss, '管理画面').click(); await see(boss, /^テスト花子さんの紹介・\d+\/\d+ 参加$/); await see(boss, /^テスト太郎さんの紹介・\d+\/\d+ 参加$/); await boss.waitForTimeout(300); await boss.screenshot({ path: shots + 'admin.png' }); did('仲間のリンクでも参加でき、誰の紹介かが管理画面に出る');
+  await btn(f, 'メンバー').click(); await see(f, 'メンバー（3人）'); eq.deepEqual(await f.locator('dialog .member b').allInnerTexts(), ['テスト花子', 'テスト次郎', 'テスト太郎'].sort((a, b) => a.localeCompare(b, 'ja'))); const ml = await f.locator('dialog').innerText(); eq.ok(!/紹介|参加|外す/.test(ml)); await f.waitForTimeout(300); await f.screenshot({ path: shots + 'members.png' });
+  await btn(f, '閉じる').click(); await btn(f, 'メニュー').click(); did('メンバー一覧は全員が見られて、名前だけが出る');
   await btn(boss, '招待リンクを新しくする').click(); await f.waitForFunction((o) => !document.querySelector('[data-invite]').href.includes(o), inv.split('#i=')[1].slice(0, 24)); const inv3 = (await invOf(f)).split('\n')[1];
   const co = await ctx(), old = await open(co, inv2); await old.getByLabel('名前').fill('だれか'); await btn(old, '参加する').click(); await see(old, 'この招待リンクは古いようです'); await co.close(); did('管理者が新しくすると、仲間の開いたままのボタンも新しいリンクに変わり、前のリンクは使えない');
   await boss.locator('.member', { hasText: 'テスト次郎' }).getByRole('button', { name: '外す' }).click(); await see(g, '今はメンバーに入っていません'); await see(boss, '新しい招待リンクにしました'); eq.ok(asked.some((t) => t.includes('招待リンクも新しくしますか？'))); eq.equal(await g.locator('[data-invite]').count(), 0);

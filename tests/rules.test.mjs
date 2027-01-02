@@ -31,7 +31,7 @@ const wall = async (db) => {
   await no(getDocs(collection(db, 'members'))); await no(getDoc(doc(db, 'members/a')));
   await no(getDocs(collection(db, 'entries'))); await no(getDoc(doc(db, `entries/${D}_a`)));
   await no(getDocs(query(collection(db, 'entries'), where('date', '==', D))));
-  await no(getDoc(doc(db, 'config/invite'))); await no(getDocs(collection(db, 'devices'))); await no(getDoc(doc(db, 'devices/a')));
+  await no(getDoc(doc(db, 'config/invite'))); await no(getDocs(collection(db, 'config'))); await no(getDoc(doc(db, 'config/admin'))); await no(getDocs(collection(db, 'devices'))); await no(getDoc(doc(db, 'devices/a')));
   await no(getDocs(collection(db, 'handoffs')));
   await no(getDocs(collection(db, 'scores'))); await no(getDoc(doc(db, 'scores/a'))); await no(setDoc(doc(db, 'scores/a'), { rounds: {}, share: true })); await no(setDoc(doc(db, 'scores/x'), { rounds: {}, share: true })); await no(deleteDoc(doc(db, 'scores/a')));
   await no(updateDoc(doc(db, 'members/a'), { rank: { n: 3, avg: 80 } }));
@@ -54,7 +54,7 @@ test('招待なしの参加：コードなし・間違い・部分だけの書�
 });
 test('正しい招待コード：名前だけで参加でき、見られる', async () => {
   await ok(join(out, 'x', { memberId: 'x', code: CODE })); await ok(getDocs(collection(out, 'members'))); await ok(put(out, 'x'));
-  await no(getDoc(doc(out, 'config/invite')));
+  await ok(getDoc(doc(out, 'config/invite')));
 });
 test('名前が空・長すぎる・余計な項目つきの参加はだめ', async () => {
   await no(join(out, 'x', { memberId: 'x', code: CODE }, '')); await no(join(out, 'x', { memberId: 'x', code: CODE }, 'あ'.repeat(21)));
@@ -115,9 +115,15 @@ test('外された人：見られない・書けない。古い招待コード�
   await ok(setDoc(doc(boss, 'config/invite'), { code: 'n'.repeat(24) }));
   await no(join(b, 'b', null)); await no(join(b, 'b', { memberId: 'b', code: CODE })); await ok(join(b, 'b', { memberId: 'b', code: 'n'.repeat(24) }));
 });
-test('招待コード：管理者だけが読める・変えられる', async () => {
-  await no(getDoc(doc(a, 'config/invite'))); await no(setDoc(doc(a, 'config/invite'), { code: 'n'.repeat(24) })); await ok(getDoc(doc(boss, 'config/invite')));
+test('招待コード：参加中の人は読める。変えられるのは管理者だけ。外された人は読めない', async () => {
+  await ok(getDoc(doc(a, 'config/invite'))); await no(deleteDoc(doc(a, 'config/invite'))); await no(getDocs(collection(a, 'config'))); await no(getDoc(doc(a, 'config/admin'))); await ok(getDoc(doc(boss, 'config/admin'))); await no(setDoc(doc(boss, 'config/admin'), { x: 1 }));
+  await ok(deleteDoc(doc(boss, 'members/b'))); await no(getDoc(doc(b, 'config/invite'))); await no(setDoc(doc(a, 'config/invite'), { code: 'n'.repeat(24) })); await ok(getDoc(doc(boss, 'config/invite')));
   await no(setDoc(doc(boss, 'config/invite'), { code: 'short' }));
+});
+test('紹介した人：今いるメンバーだけ記録できる。あとから変えられない', async () => {
+  const j = (by, code = CODE) => { const w = writeBatch(out); w.set(doc(out, 'devices/x'), { memberId: 'x', code }); w.set(doc(out, 'members/x'), { name: 'x', joinedAt: serverTimestamp(), by }); return w.commit(); };
+  for (const by of ['zzz', 'x', 1, '']) await no(j(by)); await no(j('a', 'w'.repeat(24))); await ok(j('a'));
+  for (const db of [out, a, boss]) { await no(updateDoc(doc(db, 'members/x'), { by: 'b' })); await no(updateDoc(doc(db, 'members/x'), { by: deleteField() })); } await no(updateDoc(doc(a, 'members/a'), { by: 'b' }));
 });
 test('管理者は招待なしで参加できる', () => ok(join(boss, 'boss', { memberId: 'boss' })));
 const redeem = (db, id, m = 'a', key = KEY) => { const w = writeBatch(db); w.set(doc(db, 'devices', id), { memberId: m, handoff: key }); w.delete(doc(db, 'handoffs', key)); return w.commit(); };

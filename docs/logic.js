@@ -46,11 +46,12 @@ export function newKey() {
   const b = crypto.getRandomValues(new Uint8Array(18));
   return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_');
 }
-// #i=招待コード / #h=引き継ぎの鍵。#より後ろはGitHubのサーバーには送られない
+// #i=招待コード.招待した人のID / #h=引き継ぎの鍵。#より後ろはGitHubのサーバーには送られない
 export function readLink(text) {
-  const m = /#(i|h)=([A-Za-z0-9_-]{20,64})/.exec(text || '');
-  return { invite: m?.[1] === 'i' ? m[2] : null, handoff: m?.[1] === 'h' ? m[2] : null };
+  const m = /#(i|h)=([A-Za-z0-9_-]{20,64})(?:\.([A-Za-z0-9]{1,128}))?/.exec(text || '');
+  return { by: m?.[1] === 'i' && m[3] || null, invite: m?.[1] === 'i' ? m[2] : null, handoff: m?.[1] === 'h' ? m[2] : null };
 }
+export const inviteText = (link) => `ゴルフ行ける日の招待リンクです。開いて名前（ニックネームOK）を入れてください。\n${link}\n仲間内のアプリなので、一緒に回りたい人だけに送ってください。`;
 export function detect(ua, standalone, touch = 0) {
   const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touch > 1);
   return {

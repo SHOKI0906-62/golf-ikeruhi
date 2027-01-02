@@ -19,3 +19,7 @@ test('ランキング：同じ値は同順位・3回未満と出ない人は載�
   eq.deepEqual(l.avgRanking(ms).map((x) => x.place + x.name), ['1b', '2a', '2c', '4e']); eq.deepEqual(l.gainRanking(ms, '2026-06-10').map((x) => x.place + x.name), ['1c', '2a']);
   eq.equal(l.scoreText({ avg: '90台', rank: { n: 3, avg: 91.5 }, last: 92, lastDate: '2026-01-10' }), '（平均91.5・前回92 1/10）');
 });
+test('招待リンク：紹介した人つき・なし・前のリンクも読める。文には名前を入れない', () => {
+  const k = 'k'.repeat(24), u = 'https://e.com/?openExternalBrowser=1#i=' + k; eq.deepEqual(l.readLink(u + '.Abc123'), { by: 'Abc123', invite: k, handoff: null }); eq.deepEqual(l.readLink(u), { by: null, invite: k, handoff: null });
+  const t = l.inviteText(u + '.Abc123'); eq.equal(l.readLink(t).by, 'Abc123'); eq.ok(t.includes('仲間内のアプリなので、一緒に回りたい人だけに送ってください') && !t.includes('ほかの人には送らないで'));
+});

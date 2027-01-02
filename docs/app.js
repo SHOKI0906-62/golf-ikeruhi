@@ -1,6 +1,6 @@
 import * as fb from './vendor/firebase.js';
 import config from './config.js';
-import { jstDate, addDays, addMonths, weekday, shortDate, longDate, total, groupText, scoreText, NEED, roundStats, avgRanking, gainRanking, newKey, readLink, detect } from './logic.js';
+import { jstDate, addDays, addMonths, weekday, shortDate, longDate, total, groupText, scoreText, NEED, roundStats, avgRanking, gainRanking, newKey, readLink, inviteText, detect } from './logic.js';
 
 const $ = (id) => document.getElementById(id);
 const app = $('app'), sheet = $('sheet'), sheetBody = $('sheetBody');
@@ -35,7 +35,7 @@ async function copy(text) {
 const denied = (e) => e?.code === 'permission-denied';
 const setHash = (hash) => history.replaceState(null, '', location.pathname + location.search + hash);
 
-let auth, db, user = null, myId = null, admin = false;
+let auth, db, user = null, myId = null, admin = false, invite = null;
 let entries = [], members = new Map(), membersReady = false, entriesReady = false;
 let month = jstDate().slice(0, 7), openDate = null, onMembers = null, stops = [];
 const ref = (...p) => fb.doc(db, ...p);
@@ -46,7 +46,7 @@ async function boot(notice) {
   const no = ++bootNo;
   stops.forEach((s) => s()); stops = [];
   if (sheet.open) sheet.close();
-  myId = null; admin = false;
+  myId = null; admin = false; invite = null;
   if (env.inApp) return showInApp();
   try {
     if (user) {
@@ -62,7 +62,7 @@ async function boot(notice) {
       else notice = 'この引き継ぎは、時間切れか使用ずみです。';
     }
     if (myId) { if (location.hash) setHash(''); return start(); }
-    if (link.invite || admin) return showJoin(link.invite, notice);
+    if (link.invite || admin) return showJoin(link, notice);
     showLanding(notice);
   } catch (e) {
     console.error(e);
@@ -79,7 +79,7 @@ async function findMember() {
 }
 async function checkAdmin() {
   if (user.isAnonymous) return false;
-  try { await fb.getDoc(ref('config', 'invite')); return true; }
+  try { await fb.getDoc(ref('config', 'admin')); return true; }
   catch (e) { if (denied(e)) return false; throw e; }
 }
 async function ensureUser() {
@@ -137,12 +137,12 @@ function showLanding(notice) {
       e.preventDefault();
       const l = readLink(input.value);
       if (!l.invite && !l.handoff) return toast('招待リンクではないようです');
-      setHash(l.invite ? '#i=' + l.invite : '#h=' + l.handoff);
+      setHash(l.invite ? '#i=' + l.invite + (l.by ? '.' + l.by : '') : '#h=' + l.handoff);
       boot();
     } }, h('b', {}, 'ここにリンクを貼り付けてもOK'), input, h('button', {}, '開く')),
     h('button', { onclick: () => googleLogin() }, '管理者の方はこちら'));
 }
-function showJoin(code, notice) {
+function showJoin({ invite: code, by }, notice) {
   const input = h('input', { type: 'text', maxlength: 20, placeholder: '例：ニックネーム', 'aria-label': '名前', autocomplete: 'nickname', required: true });
   const btn = h('button', { class: 'primary go' }, '参加する');
   const note = h('p', { class: 'warn', hidden: !notice }, notice || '');
@@ -159,7 +159,7 @@ function showJoin(code, notice) {
         await ensureUser();
         const batch = fb.writeBatch(db);
         batch.set(ref('devices', user.uid), code ? { memberId: user.uid, code } : { memberId: user.uid });
-        batch.set(ref('members', user.uid), { name, joinedAt: fb.serverTimestamp() });
+        batch.set(ref('members', user.uid), { name, joinedAt: fb.serverTimestamp(), ...(code && by && by !== user.uid && { by }) });
         await batch.commit();
         myId = user.uid;
         setHash('');
@@ -216,8 +216,20 @@ function start() {
       entries = s.docs.map((d) => ({ ...d.data(), pending: d.metadata.hasPendingWrites }));
       entriesReady = true; render();
     }, fail),
+    // 招待コード：管理者が新しくすると、開いたままのボタンも新しいリンクに変わる
+    fb.onSnapshot(ref('config', 'invite'), { includeMetadataChanges: true }, (s) => {
+      if (s.metadata.fromCache && !invite) return;
+      invite = s.data()?.code ?? null; onInvite();
+    }, (e) => { console.error(e); invite = null; onInvite(); }),
   ];
 }
+// 招待リンクには、誰の招待かわかるように自分のIDを付ける（名前は入れない）
+const inviteLink = () => `${appLink}#i=${invite}.${myId}`;
+const inviteHref = () => 'https://line.me/R/share?text=' + encodeURIComponent(inviteText(inviteLink()));
+function onInvite() {
+  for (const a of document.querySelectorAll('[data-invite]')) { a.hidden = !invite; if (invite) a.href = inviteHref(); }
+}
+const inviteButton = () => h('a', { class: 'btn primary', target: '_blank', rel: 'noopener', 'data-invite': true, hidden: !invite, href: invite && inviteHref() }, 'LINEで招待する');
 const nameOf = (e) => members.get(e.memberId)?.name ?? e.name;
 function on(date) {
   const today = jstDate();
@@ -344,9 +356,10 @@ function fillDay() {
 function openMenu() {
   openDate = null; onMembers = null;
   openSheet('メニュー',
-    h('button', { class: 'primary', onclick: openScores }, 'スコア・ランキング'),
+    inviteButton(),
+    h('button', { onclick: openScores }, 'スコア・ランキング'),
     h('button', { onclick: openProfile }, '自分のプロフィール'),
-    !env.standalone && h('button', { onclick: () => openHome(false) }, 'ホーム画面に追加する'),
+    !env.standalone ? h('button', { onclick: () => openHome(false) }, 'ホーム画面に追加する') : env.ios && h('button', { onclick: openNewIcon }, 'アイコンを新しくする'),
     admin ? h('button', { onclick: openAdmin }, '管理画面') : h('button', { onclick: openAdminLogin }, '管理者ログイン'));
 }
 function openProfile() {
@@ -441,7 +454,7 @@ async function openHome(first) {
   openDate = null; onMembers = null;
   if (!env.ios) {
     return openSheet('ホーム画面に追加する', h('ol', { class: 'steps box' },
-      h('li', {}, 'Chromeの右上の「︙」を押す'), h('li', {}, '「ホーム画面に追加」を押す'), h('li', {}, 'できたアイコンから開く')),
+      h('li', {}, 'Chromeの右上の「︙」を押す'), h('li', {}, '「ホーム画面に追加」か「アプリをインストール」を押す'), h('li', {}, 'できたアイコンから開く')),
       h('p', { class: 'quiet' }, '名前の入れ直しはいりません。'));
   }
   openSheet('ホーム画面に追加する', h('p', {}, '準備中…'));
@@ -464,6 +477,24 @@ async function openHome(first) {
       h('button', { onclick: () => copy(base + '#h=' + key) }, '自分専用リンクをコピー')),
     first && h('button', { onclick: () => sheet.close() }, 'あとでやる'));
 }
+// ホーム画面のアイコンは、追加したときの絵のまま変わらない。同じ人のままSafariに移り、そこから追加し直す
+async function openNewIcon() {
+  const title = 'アイコンを新しくする';
+  openDate = null; onMembers = null;
+  openSheet(title, h('p', {}, '準備中…'));
+  let key;
+  try { key = await makeHandoff(); } catch (e) { console.error(e); return openSheet(title, h('p', {}, '準備できませんでした。電波のよいところで、もう一度開いてください。')); }
+  if (!sheet.open) return;
+  openSheet(title,
+    h('p', {}, '名前の入れ直しはいりません。古いアイコンは、最後まで消さないでください。'),
+    h('ol', { class: 'steps box' },
+      h('li', {}, '下のボタンで、自分専用リンクをコピーする'),
+      h('li', {}, 'Safariを開き、アドレスを入れる場所に貼り付けて開く（1時間以内）'),
+      h('li', {}, '「今日」「明日」が出たら、右上のメニューの「ホーム画面に追加する」を押し、案内どおりに追加する'),
+      h('li', {}, '新しいアイコンから開き、「今日」「明日」が出たら、古いアイコンを消す')),
+    h('button', { class: 'primary go', onclick: () => copy(base + '#h=' + key) }, '自分専用リンクをコピー'),
+    h('p', { class: 'quiet' }, 'このリンクを開いた人は、あなたとして入れてしまいます。人に送らないでください。'));
+}
 async function openAdminLogin() {
   openSheet('管理者ログイン', h('p', {}, '準備中…'));
   let key;
@@ -478,30 +509,30 @@ async function openAdmin() {
   openSheet('管理画面', h('p', {}, '読み込み中…'));
   let code;
   try { code = (await fb.getDoc(ref('config', 'invite'))).data()?.code; } catch { return openSheet('管理画面', h('p', {}, 'つながりませんでした。')); }
-  const link = () => `${appLink}#i=${code}`;
   const renew = async () => {
     const c = newKey();
-    try { await fb.setDoc(ref('config', 'invite'), { code: c }); code = c; draw(); toast('新しい招待リンクにしました'); }
+    try { await fb.setDoc(ref('config', 'invite'), { code: c }); code = invite = c; onInvite(); draw(); toast('新しい招待リンクにしました'); }
     catch (e) { console.error(e); toast('できませんでした'); }
   };
-  const draw = (removed) => {
+  const draw = () => {
     const names = [...members.values()].map((m) => m.name);
     openSheet('管理画面',
-      removed && h('div', { class: 'warn stack' }, h('p', {}, `${removed}さんを外しました。もう参加してほしくない場合は、招待リンクも新しくしてください。`)),
       h('div', { class: 'box stack' }, h('b', {}, '招待リンク'),
         code ? [
-          h('a', { class: 'btn primary', target: '_blank', rel: 'noopener', href: 'https://line.me/R/share?text=' + encodeURIComponent('ゴルフ行ける日の招待リンクです。開いて名前を入れてください。\n' + link()) }, 'LINEで招待する'),
-          h('button', { onclick: () => copy(link()) }, '招待リンクをコピー'),
+          inviteButton(),
+          h('button', { onclick: () => copy(inviteLink()) }, '招待リンクをコピー'),
           h('button', { class: 'danger', onclick: () => confirm('今の招待リンクは使えなくなります。参加ずみの人はそのまま使えます。新しくしますか？') && renew() }, '招待リンクを新しくする'),
         ] : h('button', { class: 'primary', onclick: renew }, '招待リンクを作る')),
       h('div', { class: 'box' }, h('b', {}, `メンバー（${members.size}人）`),
         [...members].sort((a, b) => a[1].name.localeCompare(b[1].name, 'ja') || a[1].joinedAt - b[1].joinedAt).map(([id, m]) =>
           h('div', { class: 'member' },
-            h('div', {}, h('b', {}, m.name), h('div', { class: 'quiet' }, `${shortDate(jstDate(m.joinedAt.toMillis()))} 参加`, names.filter((x) => x === m.name).length > 1 && '・同じ名前が2つあります。古い方を外してください')),
+            h('div', {}, h('b', {}, m.name), h('div', { class: 'quiet' }, m.by && `${members.get(m.by)?.name ?? '外した人'}${members.has(m.by) ? 'さん' : ''}の紹介・`, `${shortDate(jstDate(m.joinedAt.toMillis()))} 参加`, names.filter((x) => x === m.name).length > 1 && '・同じ名前が2つあります。古い方を外してください')),
             id === myId ? h('span', { class: 'quiet' }, '自分') : h('button', { class: 'danger', onclick: async (e) => {
               if (!confirm(`${m.name}さん（${shortDate(jstDate(m.joinedAt.toMillis()))} 参加）を外しますか？\n今日からあとの予定と同伴者、スコアの記録も消えます。`)) return;
               e.target.disabled = true;
-              try { await removeMember(id); draw(m.name); } catch (err) { console.error(err); e.target.disabled = false; toast('外せませんでした。もう一度押してください'); }
+              try { await removeMember(id); } catch (err) { console.error(err); e.target.disabled = false; return toast('外せませんでした。もう一度押してください'); }
+              draw(); toast(`${m.name}さんを外しました`);
+              if (confirm(`${m.name}さんを外しました。\n招待リンクも新しくしますか？\n（前のリンクでは参加できなくなります。参加ずみの人はそのまま使えます）`)) await renew();
             } }, '外す')))));
   };
   draw();
@@ -526,6 +557,9 @@ const net = () => { $('offline').hidden = navigator.onLine; };
 addEventListener('online', net); addEventListener('offline', net); net();
 const refreshDay = () => { if (shownDay !== jstDate()) render(); }; // 日付が変わったら「今日」を更新
 document.addEventListener('visibilitychange', refreshDay); setInterval(refreshDay, 30000);
+
+// Android用の丸いアイコンは manifest が必要。iPhoneに付けると引き継ぎが効かなくなるので付けない
+if (!env.ios) document.head.append(h('link', { rel: 'manifest', href: 'manifest.webmanifest' }));
 
 if (env.inApp) showInApp();
 else if (!config.projectId) page(h('h1', {}, '準備中です'), h('p', {}, 'Firebaseの接続情報がまだ入っていません。'));

@@ -8,17 +8,17 @@ const cfg = `export default {apiKey:'demo',authDomain:'demo-golf.firebaseapp.com
 const { buildSync } = await import('esbuild');
 const standin = buildSync({ stdin: { resolveDir: root + '../tests', contents: `export * from './firebase-entry.js'; import { signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
   export const signInWithPopup = (a) => signInWithCredential(a, GoogleAuthProvider.credential(JSON.stringify({ sub: 'g-' + window.__email, email: window.__email, email_verified: true })));` }, bundle: true, format: 'esm', write: false }).outputFiles[0].text;
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
 const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; if (p === '/') p = '/index.html'; if (p === '/config.js') { r.setHeader('content-type', 'text/javascript'); return r.end(cfg); }
   if (p === '/vendor/firebase.js' && (q.headers.cookie || '').includes('standin')) { r.setHeader('content-type', 'text/javascript'); return r.end(standin); }
   const f = root + p; if (!fs.existsSync(f)) { r.statusCode = 404; return r.end(); } r.setHeader('content-type', types[p.split('.').pop()]); r.end(fs.readFileSync(f)); }).listen(5055);
 const B = 'http://127.0.0.1:5055/', T0 = jst(0), T1 = jst(1);
 await fetch('http://127.0.0.1:8080/emulator/v1/projects/demo-golf/databases/(default)/documents', { method: 'DELETE' });
 await fetch('http://127.0.0.1:9099/emulator/v1/projects/demo-golf/accounts', { method: 'DELETE', headers: { authorization: 'Bearer owner' } });
-const br = await chromium.launch(), errs = [];
+const br = await chromium.launch(), errs = [], asked = [];
 const { defaultBrowserType: _, ...iphone } = devices['iPhone 13'];
 const ctx = async (o = {}) => { const c = await br.newContext({ ...iphone, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', ...o }); c.setDefaultTimeout(9000); return c; };
-const open = async (c, url) => { const p = await c.newPage(); p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => d.accept()); await p.goto(url); return p; };
+const open = async (c, url) => { const p = await c.newPage(); p.on('pageerror', (e) => errs.push(e.message)); p.on('dialog', (d) => { asked.push(d.message()); d.accept(); }); await p.goto(url); return p; };
 const see = (p, t) => p.getByText(t).first().waitFor(); const btn = (p, n) => p.getByRole('button', { name: n, exact: true });
 const card = (p, d) => p.locator(`#app .day[data-date="${d}"]`);
 const num = (p, d, n) => card(p, d).locator('.num', { hasText: new RegExp(`^${n}人$`) }).waitFor();
@@ -31,7 +31,7 @@ try {
   await google(boss, () => btn(boss, '管理者の方はこちら').click(), ADMIN); await boss.getByLabel('名前').fill('テスト太郎'); await btn(boss, '参加する').click();
   await btn(boss, 'あとでやる').click(); await btn(boss, 'メニュー').click(); await btn(boss, '管理画面').click(); await btn(boss, '招待リンクを作る').click();
   const inv = decodeURIComponent((await boss.getByRole('link', { name: 'LINEで招待する' }).getAttribute('href')).split('text=')[1]).split('\n')[1];
-  eq.match(inv, /\?openExternalBrowser=1#i=[\w-]{24}$/); await boss.screenshot({ path: shots + 'admin.png' }); await btn(boss, '閉じる').click(); did('管理者が参加し、外のブラウザで開く招待リンクを作れる');
+  eq.match(inv, /\?openExternalBrowser=1#i=[\w-]{24}\.\w+$/); await boss.screenshot({ path: shots + 'admin.png' }); await btn(boss, '閉じる').click(); did('管理者が参加し、外のブラウザで開く招待リンクを作れる');
 
   // LINEの中
   const cl = await ctx({ userAgent: iphone.userAgent + ' Line/14.0.0' }), ln = await open(cl, inv); await see(ln, 'Safariで開いてください'); eq.equal(await ln.locator('input').count(), 0);
@@ -43,6 +43,21 @@ try {
   const ch = await ctx(); await ch.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true })); const home = await open(ch, homeUrl);
   await btn(home, 'メニュー').waitFor(); did('ホーム画面のアイコンから、名前なしで同じ人として入れる');
   await f.reload(); await card(f, T0).waitFor(); did('次に開いたときは、入力なしで入れる');
+
+  // 全員が招待できる・紹介した人
+  const invOf = async (p) => decodeURIComponent((await p.getByRole('link', { name: 'LINEで招待する' }).getAttribute('href')).split('text=')[1]);
+  await btn(f, 'メニュー').click(); const text = await invOf(f), inv2 = text.split('\n')[1]; eq.ok(text.endsWith('仲間内のアプリなので、一緒に回りたい人だけに送ってください。')); eq.ok(!/テスト/.test(text)); eq.notEqual(inv2, inv); eq.equal(inv2.split('.').slice(0, -1).join('.'), inv.split('.').slice(0, -1).join('.'));
+  eq.equal(await btn(f, '管理画面').count(), 0); await f.waitForTimeout(300); await f.screenshot({ path: shots + 'menu.png' });
+  const cg = await ctx(), g = await open(cg, inv2); await g.getByLabel('名前').fill('テスト次郎'); await btn(g, '参加する').click(); await btn(g, 'あとでやる').click();
+  await btn(boss, 'メニュー').click(); await btn(boss, '管理画面').click(); await see(boss, /^テスト花子さんの紹介・\d+\/\d+ 参加$/); await see(boss, /^テスト太郎さんの紹介・\d+\/\d+ 参加$/); await boss.waitForTimeout(300); await boss.screenshot({ path: shots + 'admin.png' }); did('仲間のリンクでも参加でき、誰の紹介かが管理画面に出る');
+  await btn(boss, '招待リンクを新しくする').click(); await f.waitForFunction((o) => !document.querySelector('[data-invite]').href.includes(o), inv.split('#i=')[1].slice(0, 24)); const inv3 = (await invOf(f)).split('\n')[1];
+  const co = await ctx(), old = await open(co, inv2); await old.getByLabel('名前').fill('だれか'); await btn(old, '参加する').click(); await see(old, 'この招待リンクは古いようです'); await co.close(); did('管理者が新しくすると、仲間の開いたままのボタンも新しいリンクに変わり、前のリンクは使えない');
+  await boss.locator('.member', { hasText: 'テスト次郎' }).getByRole('button', { name: '外す' }).click(); await see(g, '今はメンバーに入っていません'); await see(boss, '新しい招待リンクにしました'); eq.ok(asked.some((t) => t.includes('招待リンクも新しくしますか？'))); eq.equal(await g.locator('[data-invite]').count(), 0);
+  await f.waitForFunction((o) => !document.querySelector('[data-invite]').href.includes(o), inv3.split('#i=')[1].slice(0, 24)); await btn(f, '閉じる').click(); await btn(boss, '閉じる').click(); did('外すと「リンクも新しくしますか？」と聞き、新しくできる。外された人は招待できない');
+
+  // アイコンを新しくする（ホーム画面 → Safari → 新しいアイコン）
+  await ch.grantPermissions(['clipboard-read', 'clipboard-write']); await btn(home, 'メニュー').click(); await btn(home, 'アイコンを新しくする').click(); await home.waitForTimeout(300); await btn(home, '自分専用リンクをコピー').click(); await home.screenshot({ path: shots + 'newicon.png' }); const mv = await home.evaluate(() => navigator.clipboard.readText()); eq.match(mv, /#h=/); await btn(home, '閉じる').click();
+  const cs = await ctx(), sf = await open(cs, mv); await btn(sf, 'メニュー').click(); eq.equal(await sf.locator('link[rel=manifest]').count(), 0); await btn(sf, 'ホーム画面に追加する').click(); await see(sf, 'これで名前を入れ直さずに使えます'); const mv2 = sf.url(); const cn = await ctx(); await cn.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true })); const nw = await open(cn, mv2); await btn(nw, 'メニュー').click(); await btn(nw, '自分のプロフィール').click(); eq.equal(await nw.getByLabel('名前').inputValue(), 'テスト花子'); await cs.close(); await cn.close(); did('古いアイコン → Safari → 新しいアイコンへ、名前の入れ直しなしで移れる');
 
   // 行けます・同伴・メモ・取り消し
   await card(boss, T0).getByRole('button', { name: '行けます' }).click(); await num(boss, T0, 1); await card(boss, T0).getByRole('button', { name: '＋1' }).click(); await num(f, T0, 2);
@@ -88,12 +103,12 @@ try {
   await x.goto('about:blank'); await x.goto(homeUrl); await see(x, '時間切れか使用ずみ'); did('使用ずみの引き継ぎリンクは使えない');
 
   // 削除
-  await btn(boss, 'メニュー').click(); await btn(boss, '管理画面').click(); await btn(boss, '外す').click(); await see(boss, 'テスト花子さんを外しました'); await btn(boss, '閉じる').click(); await num(boss, T0, 2); await num(boss, T1, 0);
+  await btn(boss, 'メニュー').click(); await btn(boss, '管理画面').click(); await btn(boss, '外す').click(); await see(boss, '新しい招待リンクにしました'); const invNew = (await invOf(boss)).split('\n')[1]; await btn(boss, '閉じる').click(); await num(boss, T0, 2); await num(boss, T1, 0);
   for (const p of [f, home]) await see(p, '今はメンバーに入っていません'); did('外すと、今日からの予定と同伴者も消え、本人の画面もすぐ閉じる');
-  await f.goto('about:blank'); await f.goto(inv); await f.getByLabel('名前').fill('テスト花子'); await btn(f, '参加する').click(); await btn(f, 'あとでやる').click(); await num(f, T0, 2); did('入り直しても人数は二重にならない');
+  await f.goto('about:blank'); await f.goto(invNew); await f.getByLabel('名前').fill('テスト花子'); await btn(f, '参加する').click(); await btn(f, 'あとでやる').click(); await num(f, T0, 2); did('入り直しても人数は二重にならない');
 
   // Android
-  const { defaultBrowserType: __, ...px } = devices['Pixel 7']; const ca = await ctx(px), an = await open(ca, inv); await an.getByLabel('名前').fill('あんど'); await btn(an, '参加する').click(); await btn(an, 'メニュー').click(); await btn(an, 'ホーム画面に追加する').click(); await see(an, 'Chromeの右上'); did('Androidでも参加できる');
+  const { defaultBrowserType: __, ...px } = devices['Pixel 7']; const ca = await ctx(px), an = await open(ca, invNew); await an.getByLabel('名前').fill('あんど'); await btn(an, '参加する').click(); await btn(an, 'メニュー').click(); await btn(an, 'ホーム画面に追加する').click(); await see(an, 'Chromeの右上'); const mf = await an.evaluate(async () => { const r = await (await fetch(document.querySelector('link[rel=manifest]').href)).json(); return Promise.all(r.icons.map(async (i) => { const b = await createImageBitmap(await (await fetch(i.src)).blob()); return [i.purpose, `${b.width}x${b.height}` === i.sizes]; })); }); eq.deepEqual(mf.map(String), ['any,true', 'any,true', 'maskable,true', 'maskable,true']); did('Androidでも参加できる・丸いアイコン用の画像もある');
   eq.deepEqual(errs, []); console.log('ALL OK');
 } catch (e) { console.log('✗ 「' + step + '」の次で失敗\n', e.message.slice(0, 900), errs); let i = 0; for (const c of br.contexts()) for (const p of c.pages()) await p.screenshot({ path: `${shots}fail${i++}.png` }).catch(() => {}); process.exitCode = 1; }
 await br.close(); srv.close();

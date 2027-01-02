@@ -1,0 +1,17 @@
+{
+  "name": "ゴルフ行ける日",
+  "short_name": "ゴルフ行ける日",
+  "lang": "ja",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FFCF33",
+  "theme_color": "#14432f",
+  "icons": [
+    { "src": "icon-golf-ikeru-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-golf-ikeru-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-golf-ikeru-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon-golf-ikeru-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
